@@ -17,7 +17,7 @@ examples_en:
   - Roll back to the official theme
 summary: 把任意一张图片变成 WorkBuddy 桌面端的官方主题皮肤，借壳官方内置主题生效、跨重启存活；内置失效自检与一键修复，无需调试端口。
 category: design
-version: 1.4.2
+version: 1.4.3
 author: 周永三
 license: MIT
 tags: [WorkBuddy, 换肤, 主题, 皮肤]
@@ -82,17 +82,29 @@ mtime → 必须主动 `os.utime()` 保活（`overwrite_css` 已内建）；
 - **缓存位只有 8 个 < 主题 13 款**：默认只保 1 个壳（`apply --theme-key <key> --single`），不要默认铺满
 - 内置「浅色/深色」不落盘、不可写入，不计入
 
-### 规则 1：初次换肤（5.11.3 标准两步）
+### 规则 1：初次换肤（5.11.3 标准三步）
 
-1. `make --image <图> --name <英文名>`：压缩 hero、自动取色，落在 `skins/<名>/`
-2. `rebuild --name <名> --from-official --apply`：以**该主题官方 `skin.v2.css` 为底稿**
-   （810 选择器 / 813 变量全覆盖）→ 色相偏移到目标配色 → hero 以 `local-file` 写入
-   目标目录 `assets/custom/zys-hero.webp` → 覆盖，并自动 `os.utime()` 保活目录
-- **默认只写 1 个壳**（`--theme-key` 指定，或沿用 manifest 的 keep_shell）
+1. `make --image <图> --name <英文名> --theme-key <壳key>`：压缩壁纸、自动取色，
+   落在 `skins/<名>/`。**必须带 `--theme-key`**——它决定用哪个主题的官方底稿取色。
+2. `rebuild --name <名> --from-official --theme-key <壳key> --apply`：以该主题官方
+   `skin.v2.css` 为底稿（810 选择器 / 813 变量全覆盖）→ 色相偏移到目标配色 →
+   壁纸以 `local-file` 指向技能目录内固定路径（**不随主题目录变化失效**）→ 覆盖并保活目录。
+3. `patch_zip_cache.py --create-launcher`：在桌面生成「WorkBuddy皮肤修复.bat」。
+   **仅 Windows**；用户若想「重启后也保持」，双击它即可（见规则 1b）。
+
+- **默认只写 1 个壳**（缓存位 8 < 主题 13 款）
 - 完成后输出 **4.1 文案**
+
+> **规则 1b（重启保持，按需）**：`python scripts/patch_zip_cache.py` 写入冷启动缓存，
+> 会关闭并带调试端口重启客户端，完成后需再正常重开一次。**仅 Windows**。
 
 > 为什么必须走 `--from-official`：5.11.3 官方主题有 810 个选择器、5053 处硬编码色，
 > 自研模板仅 100 个选择器，必然出现「主体变了、局部不跟随」。底稿模式是唯一可维护路线。
+
+> **底稿从哪来（v1.4.3 起）**：优先 `backups/` 里已备份的官方原版；新装用户 `backups/` 为空，
+> 则直接从本机 `appearance-resources/<主题目录>/skin.v2.css` 读取官方原版并自动备份。
+> 若指定主题**已被自定义皮肤覆盖**，会明确报错并提示换一个未覆盖的主题——
+> **绝不拿别的主题底稿顶替**（否则配色必然跑偏）。
 
 ### 规则 2：新增皮肤（不是替换）
 
@@ -206,16 +218,20 @@ mtime → 必须主动 `os.utime()` 保活（`overwrite_css` 已内建）；
 4. **收图**：请用户提供一张图片，参考建议：**明亮、低饱和的风景或人像图**；横版最佳
     （≥1600px 宽更清晰，过大也没关系会自动压缩）；避免大面积纯色或深色调图片。
     图片复制到 `skins/<英文名>/`（`make` 自动完成，不修改用户源文件）。
-5. **制作**：运行 `make`。自动取色基于图片主色（accent 主色、secondary 邻近色、
+5. **制作**：运行 `make --image <图> --name <名> --theme-key <第 3 步选定的壳 key>`。自动取色基于图片主色（accent 主色、secondary 邻近色、
     surface 提亮至 L≥0.93、text 深色并校验对比度 ≥7:1，任一环节失败回退内置暖金默认值），
     并沿用已定稿的透明度参数（首页透明、会话页 33% 薄纱、菜单栏/标题栏不透 hero、侧栏磨砂）。
     CSS 总体积自动压到 500KB 内（官方上限 512KB）。把生成的四色汇报给用户，允许手动指定
     （`--accent` 等参数）后重跑。
 6. **生成并覆盖（5.11.3 必用底稿模式）**：运行
-    `rebuild --name <名> --from-official --apply`。
-    以该主题官方 `skin.v2.css` 为底稿（810 选择器全覆盖）→ 色相偏移 → hero 以 local-file
-    写入目标目录 → 覆盖并保活目录 mtime。**首次覆盖自动整目录备份到 `backups/`**。
+    `rebuild --name <名> --from-official --theme-key <壳key> --apply`。
+    以该主题官方 `skin.v2.css` 为底稿（810 选择器全覆盖）→ 色相偏移 → 壁纸以 local-file
+    指向技能目录内固定路径 → 覆盖并保活目录 mtime。**首次覆盖自动整目录备份到 `backups/`**。
+    **底稿来源**：`backups/` 优先；新装用户为空时自动从本机主题缓存取官方原版并备份。
     然后输出验收指引（见下）。
+7. **（可选，仅 Windows）生成桌面修复入口**：`python scripts/patch_zip_cache.py --create-launcher`。
+    生成「WorkBuddy皮肤修复.bat」，供用户以后遇到「重启后变回官方」时双击使用。
+    不生成也能用，只是需要用户记住命令行。
 
 ### 验收指引（apply / redo 成功后必须完整输出，防用户失去上下文）
 
@@ -341,7 +357,14 @@ python <skill目录>/scripts/reskin.py doctor --fix
     对外不要提技术细节，直接说「我帮您修一下」即可。
 13. **客户端大版本升级可能更换「背景承载容器」**（2026-09-22 实测：5.6.2 = v2 机制）。
     **5.11.3 起改用官方底稿模式后，此问题自然消失**——底稿自带全部容器与组件规则，
-    无需再按类名逐个补；下列自研模板方案仅作旧版兼容与 fallback 保留：
+ 
+14. **平台能力矩阵（上架口径，务必如实告知）**：
+    - **Windows**：全功能——换肤、重启保持（`patch_zip_cache.py`）、桌面批处理生成。
+    - **macOS**：**仅换肤**。磁盘覆盖有效、切主题即生效；`patch_zip_cache.py` 在 macOS 会
+      **优雅退出并提示**「重启后需在 设置→外观 手动切一次主题」，不报错、不改动任何文件。
+      `reskin.py` 的 macOS 安装路径已适配但**从未实测**，首次使用以 `check` 结果为准。
+    - 小程序端 / 手机 App 端：无外观功能，不支持。
+   无需再按类名逐个补；下列自研模板方案仅作旧版兼容与 fallback 保留：
     5.5.x 用 `#root` 整屏铺图；5.6.2 起改用 `.wb-home-route`（首页新路由）/
     `.main-content--welcome` / `.teams-container` / `.workbuddy-app` / `[data-view-id="main-content"]`，
     独立视图另用 `.claw-workspace__main`（助理）、`.automation-main-page` /

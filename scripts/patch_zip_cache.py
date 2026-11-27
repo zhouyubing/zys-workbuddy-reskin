@@ -309,8 +309,64 @@ def evaluate(ws_url, expression, timeout=30.0):
         ws.close()
 
 
+LAUNCHER_NAME = "WorkBuddy皮肤修复.bat"
+
+
+def create_launcher():
+    """在桌面生成一键修复批处理（v1.4.3：此前该文件需手工创建，新用户找不到）。"""
+    if os.name != "nt":
+        print("✗ 生成桌面批处理仅支持 Windows。")
+        print("  非 Windows 请直接运行：python scripts/patch_zip_cache.py")
+        return 2
+    desktop = None
+    for cand in (os.path.join(os.path.expanduser("~"), "Desktop"),
+                 os.path.join(os.path.expanduser("~"), "OneDrive", "Desktop"),
+                 os.path.join(os.environ.get("PUBLIC", r"C:\Users\Public"), "Desktop")):
+        if os.path.isdir(cand):
+            desktop = cand
+            break
+    if not desktop:
+        print("✗ 未找到桌面目录。")
+        return 2
+    bat = os.path.join(desktop, LAUNCHER_NAME)
+    exe_py = sys.executable
+    script = os.path.abspath(__file__)
+    lines = [
+        "@echo off",
+        "chcp 65001 >nul",
+        "title 修复 WorkBuddy 皮肤缓存",
+        "echo.",
+        "echo  ============================================",
+        "echo   即将关闭并重启 WorkBuddy",
+        "echo   注意：当前正在进行的对话会中断",
+        "echo   请先确认没有未发送的内容，然后按键继续",
+        "echo  ============================================",
+        "echo.",
+        "pause",
+        "echo.",
+        f'"{exe_py}" "{script}"',
+        "set RC=%ERRORLEVEL%",
+        "echo.",
+        'if not "%RC%"=="0" echo  *** 返回码 %RC%，请把上面的报错内容告知助手 ***',
+        "echo  完成后：关闭并重新打开 WorkBuddy（原版图标），启动即应显示皮肤",
+        "echo.",
+        "pause",
+    ]
+    with open(bat, "wb") as f:
+        f.write(("\r\n".join(lines) + "\r\n").encode("utf-8"))
+    print(f"✓ 已在桌面生成：{bat}")
+    print("  以后需要「重启后也保持」时，双击它即可。")
+    return 0
+
+
 def main():
     global EXE
+    if "--create-launcher" in sys.argv:
+        return create_launcher()
+    if os.name != "nt":
+        log("✗ 冷启动缓存写入目前仅支持 Windows。")
+        log("  macOS：换肤本身可用，但重启后需要在 设置→外观 手动切一次主题恢复。")
+        return 3
     log("=" * 56)
     log("开始：把主题包 zip 缓存替换为自定义皮肤")
     EXE = resolve_exe()
@@ -370,6 +426,6 @@ def main():
 
 if __name__ == "__main__":
     code = main()
-    if os.environ.get("ZYS_NO_PAUSE") != "1":
+    if os.environ.get("ZYS_NO_PAUSE") != "1" and "--create-launcher" not in sys.argv:
         input("\n按回车键关闭…")
     sys.exit(code)

@@ -658,9 +658,64 @@ BRAND_TMPL = """
 """
 
 
+def official_base_from_cache(theme_key=None):
+    """从本机主题缓存直接取官方原版底稿（**新用户首次使用的唯一来源**）。
+
+    背景（2026-11-27 修复）：`official_base_css()` 原先只认 `backups/`，
+    而新装用户的 `backups/` 为空 → `rebuild --from-official` 直接报错，
+    首次换肤只能退回只覆盖 100 个选择器的自研模板。
+    但官方原版其实就在 `appearance-resources/<主题目录>/skin.v2.css`，
+    这里直接读取，并把结果拷进 `backups/` 供后续复用。
+    """
+    if not APPEARANCE_DIR.is_dir():
+        return None
+    want = (theme_key or "").replace("theme-", "")
+    cands = []
+    for d in APPEARANCE_DIR.iterdir():
+        m = DIR_NAME_RE.fullmatch(d.name)
+        if not d.is_dir() or not m:
+            continue
+        p = d / "skin.v2.css"
+        if not p.is_file():
+            continue
+        try:
+            head = p.read_text(encoding="utf-8", errors="ignore")[:200]
+        except Exception:
+            continue
+        if SKIN_MARK in head:          # 已被我们覆盖，不是官方原版
+            continue
+        key = m.group(1).replace("theme-", "")
+        # 排序：同 key 优先 → 文件更大者优先（5.11.x 底稿约 488KB，旧版更小）
+        cands.append((0 if key == want else 1, -p.stat().st_size, p))
+    if not cands:
+        return None
+    # 指定了 theme_key 时**只允许同 key**：绝不能拿别的主题底稿顶替，
+    # 否则色相偏移的源色与变量体系都来自另一个主题，配色必然跑偏
+    # （2026-11-27 实测：tkbera 被覆盖后误取到「小雪」的底稿）。
+    if want:
+        same = [c for c in cands if c[0] == 0]
+        if not same:
+            return None
+        cands = same
+    cands.sort()
+    src = cands[0][2]
+    # 顺手备份，后续 rebuild 可直接命中 backups/（命名含 orig5 以命中优先规则）
+    try:
+        dest = BACKUPS_DIR / (src.parent.name + ".orig5auto")
+        dest.mkdir(parents=True, exist_ok=True)
+        dst = dest / "skin.v2.css"
+        if not dst.is_file() or dst.stat().st_size != src.stat().st_size:
+            shutil.copy2(src, dst)
+    except Exception:
+        pass
+    return src
+
+
 def official_base_css(theme_key=None):
     """取官方原版底稿。
 
+    顺序：① `backups/` 里已备份的官方原版（最可靠，优先 5.11.x）；
+          ② 本机主题缓存中的官方原版（新用户首次使用走这条）；
     关键：**按主题 key 精确匹配**。若只按 mtime 取最新，会拿到别的主题的备份
     （实测曾取到「伙伴」的蓝色底稿，导致暖金被偏移成橙色）。
     """
@@ -683,7 +738,7 @@ def official_base_css(theme_key=None):
         if got:
             return got
     # 回退：优先有风（默认壳），再退回任意
-    return pick("theme-tkbera-") or pick(None)
+    return pick("theme-tkbera-") or pick(None) or official_base_from_cache(theme_key)
 
 
 def _hls(hexstr):
@@ -1087,9 +1142,12 @@ def cmd_make(args):
             im2 = im.resize((target_w, round(h * target_w / w)), Image.LANCZOS)
         else:
             im2 = im
-        tmp = out_dir / "_tmp_hero.webp"
-        im2.save(tmp, "WEBP", quality=q, method=4)
-        hero_bytes = tmp.read_bytes()
+        # 先落盘壁纸：build_css_from_official 检测到 skins/<名>/hero.webp 存在时，
+        # 会用 local-file 固定路径引用它，CSS 体积几乎不随图片增长
+        # （否则 base64 内联会让 488KB 底稿直接突破 500KB 上限，新用户首次即失败）。
+        hero_path = out_dir / "hero.webp"
+        im2.save(hero_path, "WEBP", quality=q, method=4)
+        hero_bytes = hero_path.read_bytes()
         data_url = "data:image/webp;base64," + base64.b64encode(hero_bytes).decode()
         if base_css:
             css = build_css_from_official(base_css, colors["accent"], data_url,
@@ -1098,7 +1156,6 @@ def cmd_make(args):
             css = build_css(name, colors, data_url, args.brand, args.headline)
         if len(css.encode("utf-8")) <= CSS_TARGET_BYTES:
             break
-        tmp.unlink(missing_ok=True)
         if q > 50:
             q = max(50, q - 10)
         else:
@@ -1108,8 +1165,7 @@ def cmd_make(args):
 
     final_css = out_dir / "skin.css"
     final_css.write_text(css, encoding="utf-8")
-    (out_dir / "hero.webp").write_bytes(hero_bytes)
-    tmp.unlink(missing_ok=True)  # 清理压缩循环的临时文件
+    shutil.copy2(src, out_dir / f"source{src.suffix.lower()}")
     shutil.copy2(src, out_dir / f"source{src.suffix.lower()}")
     manifest = {
         "name": name,
@@ -1127,7 +1183,10 @@ def cmd_make(args):
     for n in notes:
         print(f"  · {n}")
     print(f"  hero：宽{target_w}px / q{q} / {len(hero_bytes)//1024}KB；CSS 总计 {manifest['css_bytes']//1024}KB（上限 500KB）")
-    print("  下一步：reskin.py apply --name %s --all-carriers" % name)
+    _tk = getattr(args, "theme_key", None) or "<壳key>"
+    print(f"  下一步：python scripts/reskin.py rebuild --name {name} "
+          f"--from-official --theme-key {_tk} --apply")
+    print("  （如需重启后也保持，再跑：python scripts/patch_zip_cache.py）")
 
 
 def cmd_rebuild(args):
@@ -1149,10 +1208,16 @@ def cmd_rebuild(args):
         shell = (manifest.get("keep_shell")
                  or (manifest.get("target") or {}).get("dir_name") or "")
         mm = re.match(r"theme-([a-z0-9]+)-", shell)
-        theme_key = mm.group(1) if mm else None
+        theme_key = (getattr(args, "theme_key", None)
+                     or (mm.group(1) if mm else None))
         base = official_base_css(theme_key)
         if not base:
-            die("找不到官方原版底稿（backups/*.orig_*），无法按官方底稿重建。")
+            die("找不到官方原版底稿。\n"
+                f"  指定主题：{theme_key or '（未指定）'}\n"
+                "  可能原因：该主题的缓存已被自定义皮肤覆盖，无法再取到官方原版。\n"
+                "  处理：换一个**未被覆盖**的主题作壳，如\n"
+                "        python scripts/reskin.py rebuild --name <名> --from-official --theme-key <key> --apply\n"
+                "        或在 设置→外观 启用一次该主题后重试。")
         base_css = base.read_text(encoding="utf-8", errors="ignore")
         print(f"[reskin] 底稿：{base.parent.name}（{len(base_css) // 1024} KB，主题 {theme_key or '自动'}）")
         # 5.11.3：hero 以 local-file 写入目标主题目录，CSS 体积几乎不随底稿增长
@@ -1814,6 +1879,8 @@ def main():
     prb.add_argument("--dry-run", action="store_true")
     prb.add_argument("--from-official", action="store_true",
                      help="以官方原版 CSS 为底稿做整体色相偏移（覆盖全部变量，推荐 5.8.x）")
+    prb.add_argument("--theme-key", default=None,
+                     help="指定用哪个主题的官方底稿（首次使用/换壳时建议显式给出，如 tkbera）")
     prb.set_defaults(func=cmd_rebuild)
 
     pa = sub.add_parser("apply", help="写入皮肤（默认单主题；缓存位 8 < 主题 13 款）")
