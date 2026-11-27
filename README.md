@@ -8,11 +8,13 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.10%2B-blue.svg" alt="Python 3.10+"></a>
   <a href="#适用环境重要"><img src="https://img.shields.io/badge/Platform-Windows-lightgrey.svg" alt="Platform: Windows"></a>
-  <a href="#版本"><img src="https://img.shields.io/badge/Version-1.4.3-informational.svg" alt="Version 1.4.1"></a>
+  <a href="#版本"><img src="https://img.shields.io/badge/Version-1.4.4-informational.svg" alt="Version 1.4.1"></a>
 </p>
 
-把任意一张图片变成 WorkBuddy 桌面端的主题皮肤——背景图与整套配色一起换，
-**开机即生效，不需要任何后台程序或启动器**。
+把任意一张图片变成 WorkBuddy 桌面端的主题皮肤——背景图与整套配色一起换。
+
+- **默认**：在「设置 → 外观」点一下主题即生效；每次重开客户端后**再点一次**即可恢复，无需任何后台程序。
+- **进阶（可选，仅 Windows）**：部署一个桌面入口，做到开机自动生效，代价是配置时需重启一次客户端。
 
 > 由 [workbuddy-skin-studio](https://github.com/cdredfox/workbuddy-skin-studio) 项目启发，
 > 实现完全独立：纯 Python 标准库 + Pillow，单文件 CLI。
@@ -62,7 +64,7 @@ WorkBuddy 把服务端主题缓存于 `~/.workbuddy/appearance-resources/theme-<
 
 ### 三、双路径与缓存（v1.4.1 关键发现）
 
-5.11.3 有两条加载路径，**两处都要处理才能真正「开机即皮肤」**：
+5.11.3 有两条加载路径，这也是「默认需点一次、进阶可自动」的由来：
 
 | 场景 | 路径 | 若不处理 |
 | --- | --- | --- |
@@ -88,28 +90,44 @@ WorkBuddy 把服务端主题缓存于 `~/.workbuddy/appearance-resources/theme-<
 
 ## 使用
 
-安装后在会话里说「**换肤**」即可，AI 会引导完成。标准流程只有两步：
+安装后在会话里说「**换肤**」即可，AI 会引导完成。标准流程两步：
 
-1. `make`：收图、压缩壁纸、自动取色；
-2. `rebuild --from-official`：以官方底稿生成配色并覆盖到主题目录。
+1. `make --image <图> --name <名> --theme-key <壳key>`：收图、压缩壁纸、自动取色
+2. `rebuild --name <名> --from-official --theme-key <壳key> --apply`：官方底稿配色并覆盖
 
-若需要「重启后也保持」，再执行一次缓存写入（`patch_zip_cache.py`）。
+完成后在「设置 → 外观」点一下该主题，**界面立即生效**。
+
+> `--theme-key` 决定使用哪个主题的官方底稿取色。新装用户的 `backups/` 为空时，
+> 工具会自动从本机主题缓存读取官方原版并备份，无需预置任何文件。
+
+### 重启后自动生效（进阶，可选，仅 Windows）
+
+默认行为是：每次重开 WorkBuddy 会先显示官方主题，点一下主题即恢复。
+如果不希望每次手动点：
+
+```bash
+python scripts/patch_zip_cache.py --create-launcher   # 桌面生成「WorkBuddy皮肤修复.bat」
+python scripts/patch_zip_cache.py                     # 写入冷启动缓存（会重启客户端一次）
+```
+
+配置完成后，以后遇到皮肤变回原版，双击桌面那个图标即可自动修好。
 
 ### 常用命令
 
 ```bash
 python scripts/reskin.py check                          # 环境预检
 python scripts/reskin.py detect                         # 查看主题目录与替换状态
-python scripts/reskin.py make --image <图> --name <名>    # 收图 + 压缩 + 自动取色
-python scripts/reskin.py rebuild --name <名> --from-official --apply  # 官方底稿重建并覆盖
-python scripts/reskin.py repair --name <名>              # 一键修复（面板刷新后首选）
+python scripts/reskin.py make --image <图> --name <名> --theme-key <壳key>   # 收图 + 取色
+python scripts/reskin.py rebuild --name <名> --from-official --theme-key <壳key> --apply  # 底稿配色并覆盖
+python scripts/reskin.py repair --name <名>             # 一键修复（面板刷新后首选）
 python scripts/reskin.py status                         # 查看皮肤及其覆盖的主题
 python scripts/reskin.py doctor                         # 健康自检
 python scripts/reskin.py doctor --fix                   # 一键修复失效皮肤
-python scripts/reskin.py redo --name <名>                # 重新覆盖到最新目录
-python scripts/reskin.py rollback --name <名>            # 恢复官方原样
+python scripts/reskin.py redo --name <名>               # 重新覆盖到最新目录
+python scripts/reskin.py rollback --name <名>           # 恢复官方原样
 
-python scripts/patch_zip_cache.py                       # 写入冷启动缓存（会重启客户端一次）
+python scripts/patch_zip_cache.py --create-launcher     # 【进阶】桌面生成修复入口（Windows）
+python scripts/patch_zip_cache.py                       # 【进阶】写入冷启动缓存（会重启客户端）
 ```
 
 ## 皮肤失效了怎么办？
@@ -117,7 +135,7 @@ python scripts/patch_zip_cache.py                       # 写入冷启动缓存�
 | 现象 | 原因 | 处理 |
 | --- | --- | --- |
 | 打开「外观」面板后变回官方 | 面板刷新 catalog，所有主题的 `updatedAt` 被替换 | `repair --name <名>`，再跑 `patch_zip_cache.py` |
-| 重启后先皮肤、十几秒后变官方 | 冷启动走包缓存 | 跑一次 `patch_zip_cache.py` |
+| 重开客户端后是官方主题 | **默认行为**（冷启动读官方包） | 在「外观」点一下主题即恢复；想自动生效见「进阶」 |
 | 配色正常但背景空白 | 壁纸路径指向了已过期的目录 | `repair --name <名>`（会重建配色与路径） |
 | 点了主题还是官方 | 官方重发了主题包 | `doctor --fix` 或 `repair --name <名>` |
 | 换了图但配色没变 | 用了旧底稿生成的 CSS | `rebuild --name <名> --from-official --apply` |
@@ -127,23 +145,25 @@ python scripts/patch_zip_cache.py                       # 写入冷启动缓存�
 
 ## 已知限制
 
-1. **打开外观面板会导致 `updatedAt` 全量刷新**，旧目录被旁路。修复只需两步命令，无需重新给图。
-2. **缓存位 8 个 < 主题 13 款**：客户端按目录 mtime 淘汰，本工具覆盖后会主动保活目录时间；
+1. **默认不做到「开机自动」**：每次重开客户端需在「外观」点一次主题。若要自动化，用进阶方案（仅 Windows）。
+2. **打开外观面板会导致 `updatedAt` 全量刷新**，旧目录被旁路。修复只需 `repair` 一条命令，无需重新给图。
+3. **缓存位 8 个 < 主题 13 款**：客户端按目录 mtime 淘汰，本工具覆盖后会主动保活目录时间；
    但若短期内点开多款未缓存主题，仍可能被挤出，`doctor` 会提示。
-3. **冷启动缓存写入需要一次调试端口启动**（`--remote-debugging-port`，仅监听 `127.0.0.1`，
+4. **进阶方案需一次调试端口启动**（`--remote-debugging-port`，仅监听 `127.0.0.1`，
    不联网、不上传数据），完成后可正常使用原图标。
-4. **限时活动主题**（如联名款）过期后目录会残留但不再显示；写入无副作用，`doctor` 会标注。
-5. **CSS 体积受限**：主进程上限 1 MB、首帧快照 512 KB，实用红线 500 KB，本工具会自动压缩达标。
-6. 企业版 / 小程序端无外观功能，不支持。
-7. **macOS 仅支持换肤**：磁盘覆盖有效，但冷启动缓存写入目前仅 Windows 实现；
+5. **限时活动主题**（如联名款）过期后目录会残留但不再显示；写入无副作用，`doctor` 会标注。
+6. **CSS 体积受限**：主进程上限 1 MB、首帧快照 512 KB，实用红线 500 KB，本工具会自动压缩达标。
+7. 企业版 / 小程序端无外观功能，不支持。
+8. **macOS 仅支持换肤**：磁盘覆盖有效，但冷启动缓存写入目前仅 Windows 实现；
    macOS 上重启后会回到官方主题，需在「设置 → 外观」手动切一次主题恢复。
-8. v1.3.0 的「全自动守护」方案**已移除**（v1.4.2）：5.11.3 下磁盘皮肤优先，无需常驻进程或调试端口。
+9. v1.3.0 的「全自动守护」方案**已移除**（v1.4.2）：5.11.3 下磁盘皮肤优先，无需常驻进程或调试端口。
 
 ## 版本
 
 | 版本 | 主要变化 |
 | --- | --- |
-| **1.4.3** | 修复新用户首次使用阻断：底稿新增「从本机主题缓存取官方原版」来源（`backups/` 为空也能用底稿模式）；`make` 改走固定路径，避免壁纸 base64 内联突破 500KB；`rebuild` 新增 `--theme-key`；新增 `--create-launcher` 自动生成桌面批处理；明确 macOS 仅支持换肤 |
+| **1.4.4** | 产品定位调整：默认「切一次主题即生效」，冷启动缓存写入降为进阶可选；技能面向用户的引导文案、README 与清理说明同步改写 |
+| 1.4.3 | 修复新用户首次使用阻断：底稿新增「从本机主题缓存取官方原版」来源（`backups/` 为空也能用底稿模式）；`make` 改走固定路径，避免壁纸 base64 内联突破 500KB；`rebuild` 新增 `--theme-key`；新增 `--create-launcher` 自动生成桌面批处理；明确 macOS 仅支持换肤 |
 | 1.4.2 | 移除弃用的守护组件（`guard.py` / `_launch_guard.vbs` / `install_guard.bat` / `uninstall_guard.bat`）与运行残留；清理文档中的对应表述 |
 | 1.4.1 | 解决「重启后回落」：定位 5.11.3 双路径（运行期读磁盘、冷启动读包缓存），新增 `patch_zip_cache.py` 写入缓存；新增 `repair` 一键修复（同步最新目录 + 官方底稿重建）；壁纸改为固定路径防失效；打包前校验图片引用；补录 13 款主题 key；文档新增 `mechanism-5.11.md` |
 | 1.4.0 | 适配 5.11.3：主样式改读 `skin.v2.css`；官方底稿升级至 810 选择器；覆盖后主动保活目录 mtime；主题映射校正（洄游 / 奇思妙想等） |
