@@ -74,20 +74,29 @@ MAC_INSTALL = Path("/Applications/WorkBuddy.app/Contents/Resources")
 # 一律以用户在 设置→外观 启用该主题后的实测结果（或目标目录中文自述名）为准。
 THEME_MAP = {
     "confirmed": {
-        "tkboqn": "经典QQ",  # 子皮肤 workbuddy-skin-qqblue
-        "tkbdzr": "涟漪",    # 子皮肤 workbuddy-skin-blue-video-fallback
-        "tkbera": "有风",    # 子皮肤 workbuddy-skin-green
-        "tkbe90": "同行",    # 子皮肤 workbuddy-skin-mint
-        "tkbdx8": "伙伴",    # 子皮肤 workbuddy-skin-purple
+        "tkboqn": "经典QQ",   # 子皮肤 qq-buddy
+        "tkbdzr": "涟漪",     # ripples
+        "tkbera": "有风",     # breeze
+        "tkbe90": "洄游",     # migration（2026-11-27 用户实测校正，原记「同行」）
+        "tkbdx8": "奇思妙想",  # imagination（2026-11-27 用户实测校正，原记「伙伴」）
+        "touwkh": "晴天牧场",  # sunny
+        "touwls": "语翼",     # language
+        # 2026-11-27 用户逐款切换实测
+        "touwn6": "你好 Ada",
+        "touwoa": "达特茅斯之夏",
+        "touwaq": "小雪·钟鼓楼",
+        "touwht": "同心圆",
+        "touwj6": "折枝",
     },
-    # 兼容旧流程保留；五项已全部确认，此表常态为空
+    # 兼容旧流程保留；新版长期主题已全部确认，此表常态为空
     "probable": {},
-    # 限时/联名主题（官方可能下架，不推荐作为壳）；括号内为本地目录自述名佐证。
+    # 限时/联名主题（官方可能下架，不推荐作为壳）；括号内为本地目录资源名佐证。
     # 名称不带「（限时）」后缀——detect 输出会自动追加「（限时款，勿选）」标注。
     "known_extra": {
-        "tkhlwz": "张韶涵联名",              # 张韶涵主题皮肤-v11
-        "tkhm0p": "Jane金",                 # workbuddy-skin-jane-gold
-        "tkmw7j": "激战金秋-龙狮城",         # WorkBuddy皮肤_激战金秋-龙狮城_v10
+        "tozk1u": "异人之下游戏-传承",        # yiren（2026-11-27 确认，限时）
+        "tkhlwz": "张韶涵联名",              # 张韶涵主题皮肤-v11（已过期）
+        "tkhm0p": "Jane金",                 # workbuddy-skin-jane-gold（已下架）
+        "tkmw7j": "激战金秋-龙狮城",         # WorkBuddy皮肤_激战金秋-龙狮城_v10（限时）
     },
 }
 
@@ -298,11 +307,19 @@ def dir_timestamp(dir_name):
 
 
 def is_reskinned(theme_dir):
-    """该主题目录是否已**整套**替换为自定义皮肤。
+    """该主题目录是否已替换为自定义皮肤。
 
-    要求找到的每个 skin*.css 都带标记：只覆盖了部分文件（例如漏掉根级 skin.v2.css）
-    必须判为未替换，否则会把失效误报成正常——2026-09-22 即因此暴露。
+    **5.11.3 起主进程只读 `<dir>/skin.v2.css`**（`DesktopAppearanceRepo.doGetLocalResource`，
+    读到即返回、不联网校验），故以其为唯一生效基准：只要有它带标记即判「已替换」。
+    旧版（≤5.8.x）两者皆读，此时退回「全部 skin*.css 都带标记」的严格判定——
+    2026-09-22 曾因只覆盖一部分而静默失效，该口径保留作兜底。
     """
+    v2 = theme_dir / "skin.v2.css"
+    if v2.is_file():
+        try:
+            return SKIN_MARK in v2.read_text(encoding="utf-8", errors="ignore")[:200]
+        except Exception:
+            return False
     files = find_skin_css(theme_dir)
     if not files:
         return False
@@ -649,14 +666,16 @@ def official_base_css(theme_key=None):
     """
     def pick(pattern):
         cands = []
-        for d in BACKUPS_DIR.glob("*.orig_*"):
+        for d in BACKUPS_DIR.glob("*.orig*"):   # 兼容 .orig_<时间戳> 与 .orig5.11.3
             if pattern and pattern not in d.name:
                 continue
             for name in ("skin.v2.css", "skin.css"):
                 p = d / name
                 if p.is_file():
                     cands.append(p)
-        cands.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+        # 优先 5.11.x 官方底稿（含 local-file 绝对路径与 810 选择器），
+        # 缺失时才退回 ≤5.8.x 的旧底稿（其图片为相对路径，覆盖度也低一档）。
+        cands.sort(key=lambda p: ("orig5" in p.parent.name, p.stat().st_mtime), reverse=True)
         return cands[0] if cands else None
 
     if theme_key:
@@ -822,36 +841,181 @@ div#workbuddy-menubar-container {
 """
 
 
-def build_css_from_official(base_css, accent_hex, hero_data_url, skin_id, surface_hex=None):
-    """官方底稿 + 整体色相偏移 + 换背景图（覆盖全部变量，免疫界面改版）。"""
-    m = re.search(r"--cb-button-primary\s*:\s*(#[0-9A-Fa-f]{6})", base_css)
-    official_accent = m.group(1) if m else "#3c8c4e"
-    css = hue_shift_css(base_css, official_accent, accent_hex, surface_hex)
+STRUCTURE_PATCH_5113 = """
 
-    # 官方包里的本地位图引用 → 换成我们的壁纸（只保留一份 base64）
-    css = re.sub(r'url\("local-file://[^"]*"\)', 'var(--zys-skin-hero)', css)
-    css = re.sub(r"url\('local-file://[^']*'\)", "var(--zys-skin-hero)", css)
-    css = re.sub(r"url\(local-file://[^)]*\)", "var(--zys-skin-hero)", css)
+/* ═══ ZYS 结构补丁（5.11.3 适配）════════════════════════════════════════
+   官方底稿只把背景图挂在首页，会话页与独立视图仍是纯色；此处按旧版验证过的
+   层次参数补齐：外层与主区铺图、会话内容 33% 薄纱、侧栏 88% 磨砂、顶栏不透。
+   变量名以 5.11.3 为准（--wb-bg-primary / --wb-bg-secondary 等；
+   旧版的 --wb-surface / --wb-text-primary 在该版本已不存在）。 */
+
+#root,
+:root .teams-container,
+body .teams-container,
+:root .workbuddy-app,
+:root .teams-main-content,
+:root .teams-content-wrapper,
+:root [data-view-id="main-content"],
+:root .wb-home-route,
+:root .teams-content-wrapper .teams-main-content .main-content--welcome,
+:root .conversation-page-chrome,
+:root .conversation-page-chrome__shell,
+:root .conversation-page-chrome__content,
+:root .claw-workspace__main,
+:root [data-view-id="main-content"] > div {
+  background-image: var(--zys-skin-hero) !important;
+  background-size: cover !important;
+  background-position: right center !important;
+  background-repeat: no-repeat !important;
+  background-attachment: fixed !important;
+}
+
+.conversation-list,
+.main-content,
+.main-content--welcome,
+.sidebar-next,
+[class*="gridViewItem"],
+[class*="gridView"],
+.teams-grid-scroll-content {
+  background-color: transparent !important;
+  background-image: none !important;
+}
+
+[data-view-id="sidebar"] {
+  background: %%PANEL%% !important;
+  border-right: 1px solid %%ACCENT_LINE%% !important;
+  backdrop-filter: blur(20px) saturate(1.12);
+  -webkit-backdrop-filter: blur(20px) saturate(1.12);
+}
+
+[data-view-id="main-content"] .workbuddy-topbar,
+div[data-testid="conversation-topbar"],
+div#workbuddy-menubar-container {
+  background: var(--wb-bg-primary) !important;
+  background-color: var(--wb-bg-primary) !important;
+  opacity: 1 !important;
+  border-bottom: 1px solid %%ACCENT_LINE%% !important;
+}
+
+.conversation-shell {
+  background: %%VEIL%% !important;
+}
+
+[data-view-id="detail-panel"] {
+  background: %%PANEL%% !important;
+  backdrop-filter: blur(18px) saturate(1.08);
+  -webkit-backdrop-filter: blur(18px) saturate(1.08);
+}
+
+/* 强调色显式提亮：色相偏移只改 H/S、保留原明度，深绿（L≈0.30）会变成偏暗的褐金，
+   与目标暖金观感不符，故对强调类变量直接覆盖为目标值。 */
+:root, body,
+body.light, .light, .cb-light {
+  --wb-brand-accent: %%ACCENT%% !important;
+  --wb-accent: %%ACCENT%% !important;
+  --wb-accent-blue: %%ACCENT%% !important;
+  --wb-brand-bright: %%ACCENT%% !important;
+  --wb-text-link: %%ACCENT%% !important;
+  --cb-text-link: %%ACCENT%% !important;
+  --cb-button-primary: %%ACCENT%% !important;
+  --vscode-textLink-foreground: %%ACCENT%% !important;
+}
+"""
+
+
+def to_local_file(p):
+    """Windows 绝对路径 → 客户端可识别的 local-file:// URL（官方主题包同款写法）。"""
+    import urllib.parse
+    posix = str(p).replace("\\", "/")
+    return "local-file://local/" + "/".join(
+        urllib.parse.quote(seg, safe="") for seg in posix.split("/"))
+
+
+def build_css_from_official(base_css, accent_hex, hero_data_url, skin_id,
+                            surface_hex=None, theme_dir=None):
+    """官方底稿 + 整体色相偏移 + 换背景图（覆盖全部变量，免疫界面改版）。
+
+    **5.11.3 行为**：官方底稿里的图片引用已是主进程改写后的绝对路径
+    `url("local-file://local/.../<主题目录>/assets/custom/xxx.png")`。据此分类处理：
+      · 吉祥物 `--wb-custom-img-img`、首页视频 `--wb-home-bg-video`、助理头像 svg → 关闭
+        （不关会被官方素材盖住我们的背景，或出现官方角色形象）
+      · 其余本地位图（首屏海报 / 浅色底图） → 统一换成我们的 hero
+
+    hero 承载两种方式：
+      · 传入 theme_dir → 把 hero 写入 `<theme_dir>/assets/custom/zys-hero.webp`，
+        CSS 用 local-file 引用（**CSS 体积几乎不增**，可容纳 488KB 官方底稿且不超快照上限）
+      · 未传 theme_dir → 退回 base64 内联（旧行为，体积紧张）
+    """
+    for pat in (r"--wb-brand-accent\s*:\s*(#[0-9A-Fa-f]{6})",
+                r"--cb-button-primary\s*:\s*(#[0-9A-Fa-f]{6})"):
+        m = re.search(pat, base_css)
+        if m:
+            official_accent = m.group(1)
+            break
+    else:
+        official_accent = "#3c8c4e"
+
+    css = hue_shift_css(base_css, official_accent, accent_hex, surface_hex)
+    is_5113 = "local-file://" in css
+
+    # hero 引用
+    # 优先固定路径（技能目录内），**不随主题目录 updatedAt 变化**——
+    # 否则每次面板刷新都会让旧 CSS 里的 hero 路径 404（2026-11-27 实际踩坑）。
+    _fixed_hero = SKINS_DIR / skin_id / "hero.webp"
+    if _fixed_hero.is_file():
+        hero_ref = f'url("{to_local_file(_fixed_hero)}")'
+    elif theme_dir and is_5113 and hero_data_url.startswith("data:"):
+        try:
+            raw = base64.b64decode(hero_data_url.split(",", 1)[1])
+            dst = Path(theme_dir) / "assets" / "custom" / "zys-hero.webp"
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes(raw)
+            hero_ref = f'url("{to_local_file(dst)}")'
+        except Exception:
+            hero_ref = f'url("{hero_data_url}")'
+    else:
+        hero_ref = f'url("{hero_data_url}")'
+
+    if is_5113:
+        css = re.sub(r"--wb-custom-img-img:\s*url\([^)]*\)",
+                     "--wb-custom-img-img: none", css)
+        css = re.sub(r"--wb-home-bg-video:\s*url\([^)]*\)",
+                     "--wb-home-bg-video: none", css)
+        css = re.sub(r'url\("local-file://[^"]*local-assistant[^"]*"\)', "none", css)
+        css = re.sub(r'url\("local-file://[^"]*"\)', hero_ref, css)
+    else:
+        # 旧底稿（≤5.8.x）图片是相对路径，注入后本就失效 → 全量换成 hero
+        css = re.sub(r'url\("local-file://[^"]*"\)', hero_ref, css)
+        css = re.sub(r"url\('local-file://[^']*'\)", hero_ref, css)
+        css = re.sub(r"url\(local-file://[^)]*\)", hero_ref, css)
 
     header = (
-        f"/* WORKBUDDY_SKIN:{skin_id} | base=official({official_accent}) "
+        f"/* {SKIN_MARK}{skin_id} | base=official"
+        f"{'5.11.3' if is_5113 else 'legacy'}({official_accent}) "
         f"-> accent({accent_hex}) | generated by zys-workbuddy-reskin */\n"
-        f':root, body {{ --zys-skin-hero: url("{hero_data_url}"); }}\n'
+        f":root, body {{ --zys-skin-hero: {hero_ref}; }}\n"
     )
-    # 薄纱用显式 rgba（color-mix 实测在此元素上未生效）
+
     surf = surface_hex or "#F6F4EF"
     try:
         sr, sg, sb = (int(surf[i:i + 2], 16) for i in (1, 3, 5))
     except Exception:
         sr, sg, sb = 246, 244, 239
-    patch = STRUCTURE_PATCH.replace("%%VEIL%%", f"rgba({sr}, {sg}, {sb}, 0.33)")
-    # 侧栏/详情面板的 88% 磨砂同样改用字面量（color-mix 在该环境不可靠）
-    patch = patch.replace("%%PANEL%%", f"rgba({sr}, {sg}, {sb}, 0.88)")
     try:
         ar, ag, ab = (int(accent_hex[i:i + 2], 16) for i in (1, 3, 5))
     except Exception:
         ar, ag, ab = 160, 138, 82
-    patch = patch.replace("%%ACCENT_LINE%%", f"rgba({ar}, {ag}, {ab}, 0.45)")
+
+    if is_5113:
+        patch = (STRUCTURE_PATCH_5113
+                 .replace("%%PANEL%%", f"rgba({sr}, {sg}, {sb}, 0.88)")
+                 .replace("%%ACCENT_LINE%%", f"rgba({ar}, {ag}, {ab}, 0.45)")
+                 .replace("%%VEIL%%", f"rgba({sr}, {sg}, {sb}, 0.33)")
+                 .replace("%%ACCENT%%", accent_hex))
+    else:
+        patch = STRUCTURE_PATCH.replace("%%VEIL%%", f"rgba({sr}, {sg}, {sb}, 0.33)")
+        patch = patch.replace("%%PANEL%%", f"rgba({sr}, {sg}, {sb}, 0.88)")
+        patch = patch.replace("%%ACCENT_LINE%%", f"rgba({ar}, {ag}, {ab}, 0.45)")
     return header + css + patch
 
 
@@ -991,14 +1155,18 @@ def cmd_rebuild(args):
             die("找不到官方原版底稿（backups/*.orig_*），无法按官方底稿重建。")
         base_css = base.read_text(encoding="utf-8", errors="ignore")
         print(f"[reskin] 底稿：{base.parent.name}（{len(base_css) // 1024} KB，主题 {theme_key or '自动'}）")
+        # 5.11.3：hero 以 local-file 写入目标主题目录，CSS 体积几乎不随底稿增长
+        tdir = find_theme_dir(theme_key) if theme_key else None
         css = build_css_from_official(base_css, colors["accent"], data_url,
                                       manifest.get("name", args.name),
-                                      colors.get("surface"))
+                                      colors.get("surface"), theme_dir=tdir)
+        hero_is_local = "--zys-skin-hero: url(\"local-file:" in css
     else:
+        hero_is_local = False
         css = build_css(manifest.get("name", args.name), colors, data_url,
                         manifest.get("brand", ""), manifest.get("headline", ""))
     size = len(css.encode("utf-8"))
-    if size > CSS_TARGET_BYTES and getattr(args, "from_official", False):
+    if size > CSS_TARGET_BYTES and getattr(args, "from_official", False) and not hero_is_local:
         # 官方底稿本身占 ~54KB，壁纸需要更小 → 自动递进压缩重试
         require_pillow()
         import io as _io
@@ -1082,6 +1250,12 @@ def overwrite_css(theme_dir, css_path):
         die(f"目标目录中未找到皮肤样式文件（skin.css / skin.v2.css）：{theme_dir}")
     for t in targets:
         t.write_text(css_text, encoding="utf-8")
+    # 5.11.3 LRU 按「目录 mtime」淘汰，而覆盖已存在文件只更新文件 mtime、不动目录 mtime；
+    # 不主动保活，我们的壳会永远排在淘汰队首（2026-11-27 实测发现）。
+    try:
+        os.utime(theme_dir, None)
+    except OSError:
+        pass
     return targets
 
 
@@ -1299,6 +1473,51 @@ def assess_skin(manifest, theme_dirs=None):
         status = ST_OVERWRITTEN
     return {"status": status, "name": name, "label": label, "latest": latest,
             "recorded": recorded, "recorded_stale": stale}
+
+
+def cmd_repair(args):
+    """一键修复：把 manifest 同步到**最新**主题目录，再用 5.11.3 官方底稿重建并覆盖。
+
+    存在的意义（2026-11-27 教训）：每次打开外观面板 `updatedAt` 都会变，
+    手工「把旧 skin.css 覆盖到新目录」会导致两个隐性故障——
+    ① CSS 基于旧底稿生成（缺 local-file 处理与强调色覆盖）；
+    ② hero 路径仍指向已过期目录，图片 404。
+    本命令强制以最新目录为基准重建，从源头消除这两类问题。
+    """
+    manifest, skin_dir = load_manifest(args.name)
+    t = manifest.get("target") or {}
+    key = t.get("resource_key") or ""
+    if not key:
+        die("manifest 缺 target.resource_key，请先 make + apply。")
+    bare = key[6:] if key.startswith("theme-") else key
+    d = find_theme_dir(bare)
+    if d is None:
+        die(f"主题 {key} 无本地缓存目录。请先在 设置→外观 启用一次该主题。")
+
+    old_dir = t.get("dir_name") or ""
+    print(f"[reskin] 最新目录：{d.name}" + (f"（记录中为 {old_dir}）" if old_dir != d.name else ""))
+    if not getattr(args, "dry_run", False):
+        t["dir_name"] = d.name
+        manifest["target"] = t
+        manifest["carriers"] = [d.name]
+        manifest["carriers_visible"] = 1
+        manifest["keep_shell"] = d.name
+        (skin_dir / "manifest.json").write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    class _NS:
+        pass
+
+    ns = _NS()
+    ns.name = args.name
+    ns.from_official = True
+    ns.apply = True
+    ns.dry_run = getattr(args, "dry_run", False)
+    cmd_rebuild(ns)
+
+    if not ns.dry_run:
+        print("\n[reskin] 若还需「重启后也保持」，请再执行：")
+        print("        桌面「WorkBuddy皮肤修复.bat」或 python scripts/patch_zip_cache.py")
 
 
 def cmd_status(_args):
@@ -1597,10 +1816,10 @@ def main():
                      help="以官方原版 CSS 为底稿做整体色相偏移（覆盖全部变量，推荐 5.8.x）")
     prb.set_defaults(func=cmd_rebuild)
 
-    pa = sub.add_parser("apply", help="写入皮肤（默认写入全部可见主题）")
+    pa = sub.add_parser("apply", help="写入皮肤（默认单主题；缓存位 8 < 主题 13 款）")
     pa.add_argument("--name", required=True)
     pa.add_argument("--all-carriers", action="store_true",
-                    help="写入全部可见主题（推荐；重启后切任意主题都能恢复皮肤）")
+                    help="写入全部可见主题（5.11.3 不推荐：13 款主题 > 8 缓存位，必然触发 LRU 互踢）")
     pa.add_argument("--theme-key", default=None,
                     help="单主题模式：只写入该主题（如 tkbera），需显式指定")
     pa.add_argument("--single", action="store_true",
@@ -1615,6 +1834,11 @@ def main():
     pd.add_argument("--fix", action="store_true",
                     help="自动修复可修项（重新覆盖到最新目录，覆盖前自动备份官方原样）")
     pd.set_defaults(func=cmd_doctor)
+
+    pr = sub.add_parser("repair", help="一键修复：同步最新目录 → 官方底稿重建 → 覆盖（面板刷新后用）")
+    pr.add_argument("--name", required=True)
+    pr.add_argument("--dry-run", action="store_true")
+    pr.set_defaults(func=cmd_repair)
 
     pr = sub.add_parser("redo", help="重新覆盖到该主题当前最新目录（官方更新/LRU 淘汰后）")
     pr.add_argument("--name", required=True)

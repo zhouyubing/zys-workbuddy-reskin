@@ -38,13 +38,52 @@ import time
 import urllib.request
 from pathlib import Path
 
+try:
+    import winreg
+except ImportError:  # 非 Windows
+    winreg = None
+
 SKILL_DIR = Path(__file__).resolve().parent.parent
 SKINS_DIR = SKILL_DIR / "skins"
 PORT = 9223
 SHORTCUT_NAME = "WorkBuddy-换肤版.lnk"
-TASK_NAME = "zys-workbuddy-reskin-guard"
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+RUN_VALUE = "ZysWorkBuddyReskinGuard"
 POLL_SECONDS = 5
 MAX_FAILS = 3
+
+# ── 注册表自启（比启动文件夹的 .vbs 可靠：不会被当可疑脚本拦截）──
+
+def set_autostart(command: str) -> bool:
+    if winreg is None:
+        return False
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
+            winreg.SetValueEx(k, RUN_VALUE, 0, winreg.REG_SZ, command)
+        return True
+    except Exception:
+        return False
+
+
+def get_autostart():
+    if winreg is None:
+        return None
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
+            return winreg.QueryValueEx(k, RUN_VALUE)[0]
+    except Exception:
+        return None
+
+
+def del_autostart() -> bool:
+    if winreg is None:
+        return False
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
+            winreg.DeleteValue(k, RUN_VALUE)
+        return True
+    except Exception:
+        return False
 
 
 # ────────────────────────── 极简 WebSocket 客户端 ──────────────────────────
@@ -292,6 +331,24 @@ def write_vbs(path: Path, command: str, hidden: bool = False):
 
 
 def pyw_path():
+    """返回用于自启的 pythonw 路径——**优先不含版本号的稳定路径**。
+
+    历史坑：曾直接用 sys.executable（形如 .../versions/3.13.12/pythonw.exe），
+    Python 一升级客户端换版本号，注册表与启动脚本里的旧路径立即失效、守护静默不启动。
+    故优先取 venv（路径不含版本号），其次 current 链接，最后才回退当前解释器。
+    """
+    home = Path(os.path.expanduser("~"))
+    pybase = home / ".workbuddy" / "binaries" / "python"
+    stable = [
+        pybase / "envs" / "default" / "Scripts" / "pythonw.exe",
+        pybase / "versions" / "current" / "pythonw.exe",
+    ]
+    for c in stable:
+        try:
+            if c.is_file():
+                return c
+        except OSError:
+            continue
     p = Path(sys.executable)
     cand = p.with_name("pythonw.exe")
     return cand if cand.is_file() else p
@@ -361,45 +418,64 @@ def create_lnk(path: Path, target: str, arguments: str = "", icon: str = "",
 def cmd_install(_args):
     exe = find_exe()
     if not exe:
-        print("[guard] 没找到 WorkBuddy.exe。请确认已安装桌面版，或手动把 guard 加入启动项。")
+        print("[guard] 没找到 WorkBuddy.exe。请确认已安装桌面版。")
         return 1
 
-    # 1) 桌面快捷方式（.lnk，官方图标）
-    launcher = desktop_dir() / "WorkBuddy-换肤版.lnk"
-    try:
-        create_lnk(launcher, str(exe), f"--remote-debugging-port={PORT}",
-                   str(exe), 0, str(exe.parent), "WorkBuddy（换肤全自动版）")
-        print(f"[guard] 已创建桌面快捷方式：{launcher}")
-    except Exception as e:
-        print(f"[guard] 创建快捷方式失败（{type(e).__name__}: {e}），退回 .vbs 方案")
-        launcher = desktop_dir() / "WorkBuddy-换肤版.vbs"
-        write_vbs(launcher, f'"{exe}" --remote-debugging-port={PORT}')
-        print(f"[guard] 已创建：{launcher}")
+    # 1) 启动脚本（运行时产物，不进技能包）：启动客户端 + 拉起守护
+    vbs = Path(__file__).resolve().parent / "_launch_guard.vbs"
+    launch_cmd = f'"{exe}" --remote-debugging-port={PORT}'
+    guard_cmd = f'"{pyw_path()}" "{Path(__file__).resolve()}" run'
+    body = [
+        'Set sh = CreateObject("WScript.Shell")',
+        f'sh.Run "{launch_cmd.replace(chr(34), chr(34) * 2)}", 1, False',
+        'WScript.Sleep 1500',
+        f'sh.Run "{guard_cmd.replace(chr(34), chr(34) * 2)}", 0, False',
+    ]
+    vbs.write_text("\r\n".join(body) + "\r\n", encoding="utf-16", newline="")
+    print(f"[guard] 已生成启动脚本：{vbs.name}")
 
-    # 2) 开机自启（启动文件夹，负责后台守护）
+    # 2) 桌面快捷方式：指向启动脚本，图标用 WorkBuddy 官方图标
+    launcher = desktop_dir() / SHORTCUT_NAME
+    try:
+        create_lnk(launcher, "wscript.exe", f'"{vbs}"',
+                   str(exe), 0, str(vbs.parent), "WorkBuddy（换肤全自动版）")
+        print(f"[guard] 已创建桌面快捷方式：{launcher.name}")
+    except Exception as e:
+        print(f"[guard] 创建快捷方式失败（{type(e).__name__}: {e}）")
+        return 1
+
+    # 3) 注册表自启（主通道，比启动文件夹的 vbs 可靠）
+    if set_autostart(guard_cmd):
+        print("[guard] 已写入注册表自启（登录时自动拉起守护）")
+    else:
+        print("[guard] 注册表自启写入失败（不影响双击图标使用）")
+
+    # 4) 清理历史遗留的启动文件夹 vbs（不可靠，避免重复拉起）
     sd = startup_dir()
     if sd:
-        auto = sd / "zys-workbuddy-guard.vbs"
-        cmd = f'"{pyw_path()}" "{Path(__file__).resolve()}" run'
-        write_vbs(auto, cmd, hidden=True)
-        print(f"[guard] 已设置开机自启：{auto}")
-    else:
-        print("[guard] 未找到启动文件夹，开机自启未设置（不影响手动使用）")
+        old = sd / "zys-workbuddy-guard.vbs"
+        if old.is_file():
+            try:
+                old.unlink()
+                print("[guard] 已清理旧的启动文件夹脚本")
+            except Exception:
+                pass
 
     print()
-    print("完成。请双击桌面「WorkBuddy-换肤版」启动——外观与官方图标一致。")
-    print("（如需取消：双击「卸载全自动」，或在会话里说「取消全自动方案」）")
+    print("完成。双击桌面「WorkBuddy-换肤版」启动——会同时拉起客户端与守护。")
+    print("（取消：跟我说「取消全自动方案」，或执行 python scripts/guard.py uninstall）")
     return 0
 
 
 def cmd_uninstall(_args):
     removed = []
-    for p in [desktop_dir() / "WorkBuddy-换肤版.lnk",
-              desktop_dir() / "WorkBuddy-换肤版.vbs"]:
+    for p in [desktop_dir() / SHORTCUT_NAME,
+              desktop_dir() / "WorkBuddy-换肤版.vbs",
+              Path(__file__).resolve().parent / "_launch_guard.vbs"]:
         if p.is_file():
             try:
                 p.unlink()
-                removed.append(p)
+                removed.append(p.name)
             except Exception:
                 pass
     sd = startup_dir()
@@ -408,14 +484,15 @@ def cmd_uninstall(_args):
         if p.is_file():
             try:
                 p.unlink()
-                removed.append(p)
+                removed.append("启动文件夹脚本")
             except Exception:
                 pass
+    if del_autostart():
+        removed.append("注册表自启项")
     if removed:
-        for p in removed:
-            print(f"[guard] 已删除：{p}")
+        print("[guard] 已清理：" + "、".join(removed))
     else:
-        print("[guard] 未发现需要删除的文件（可能已卸载）")
+        print("[guard] 未发现需要清理的项（可能已卸载）")
     print("[guard] 皮肤本身已保留，省心方案仍可正常使用。")
     return 0
 
@@ -424,22 +501,29 @@ def cmd_status(_args):
     print("=== 全自动方案状态 ===")
     exe = find_exe()
     print("  WorkBuddy：", str(exe) if exe else "未找到")
-    launcher_lnk = desktop_dir() / "WorkBuddy-换肤版.lnk"
-    launcher_vbs = desktop_dir() / "WorkBuddy-换肤版.vbs"
-    if launcher_lnk.is_file():
+    vbs = Path(__file__).resolve().parent / "_launch_guard.vbs"
+    print("  启动脚本：", "已生成" if vbs.is_file() else "未生成")
+    launcher = desktop_dir() / SHORTCUT_NAME
+    if launcher.is_file():
         print("  桌面图标：已创建（.lnk，官方图标）")
-    elif launcher_vbs.is_file():
+    elif (desktop_dir() / "WorkBuddy-换肤版.vbs").is_file():
         print("  桌面图标：已创建（.vbs 兜底）")
     else:
         print("  桌面图标：未创建")
+    reg = get_autostart()
+    print("  注册表自启：", "已设置" if reg else "未设置")
     sd = startup_dir()
-    auto = (sd / "zys-workbuddy-guard.vbs") if sd else None
-    print("  开机自启：", "已设置" if (auto and auto.is_file()) else "未设置")
+    old = (sd / "zys-workbuddy-guard.vbs") if sd else None
+    print("  旧启动文件夹脚本：", "仍在（建议清理）" if (old and old.is_file()) else "无")
     skin = load_skin()
     print("  皮肤文件：", str(skin) if skin else "未找到")
+    r = subprocess.run(["tasklist", "/FI", "IMAGENAME eq pythonw.exe", "/FO", "CSV", "/NH"],
+                       capture_output=True, text=True, errors="ignore")
+    n = len([l for l in (r.stdout or "").splitlines() if "pythonw" in l.lower()])
+    print("  守护进程：", f"运行中（{n} 个）" if n else "未运行")
     try:
         t = pick_page(fetch_targets())
-        print("  调试端口：", f"已连接（{t.get('title','')[:40]}）" if t else "已开但无页面")
+        print("  调试端口：", f"已连接（{t.get('title','')[:30]}）" if t else "已开但无页面")
     except Exception:
         print("  调试端口：未开启（请用「WorkBuddy-换肤版」图标启动）")
     return 0
@@ -476,26 +560,47 @@ def cmd_once(_args):
         return 1
 
 
-def cmd_run(_args):
-    log_path = SKILL_DIR / "guard.log"
+LOG_MAX_BYTES = 1_000_000   # 1 MB 轮转
 
-    def log(msg):
-        line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}"
+
+class GuardLog:
+    """只在状态变化时写日志；超过 1 MB 自动轮转为 .1。"""
+
+    def __init__(self, path: Path):
+        self.path = path
+
+    def _rotate(self):
         try:
-            with open(log_path, "a", encoding="utf-8") as f:
-                f.write(line + "\n")
+            if self.path.is_file() and self.path.stat().st_size > LOG_MAX_BYTES:
+                bak = self.path.with_suffix(".log.1")
+                if bak.is_file():
+                    bak.unlink()
+                self.path.rename(bak)
         except Exception:
             pass
 
-    log("=== guard run 启动 ===")
+    def write(self, msg: str):
+        self._rotate()
+        try:
+            with open(self.path, "a", encoding="utf-8") as f:
+                f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}\n")
+        except Exception:
+            pass
+
+
+def cmd_run(_args):
+    log = GuardLog(SKILL_DIR / "guard.log")
+    log.write("=== guard run 启动 ===")
     skin = load_skin()
     if not skin:
-        log("未找到已应用的皮肤，退出")
+        log.write("未找到已应用的皮肤，退出")
         return 1
     css = skin.read_text(encoding="utf-8")
-    log(f"已载入皮肤 {skin.name}（{len(css)//1024} KB）")
-    fails = 0
+    log.write(f"已载入皮肤 {skin.name}（{len(css)//1024} KB）")
+
+    last_state = None
     injected = 0
+    fails = 0
     while True:
         try:
             t = pick_page(fetch_targets())
@@ -505,15 +610,18 @@ def cmd_run(_args):
             if state != "ok":
                 evaluate(t["webSocketDebuggerUrl"], inject_expr(css))
                 injected += 1
-                log(f"皮肤被覆盖，已重新注入（第 {injected} 次）")
+                log.write(f"皮肤被覆盖，已重新注入（第 {injected} 次）")
+                state = "ok"
+            if state != last_state:
+                if last_state is not None:
+                    log.write(f"状态 {last_state} → {state}")
+                last_state = state
             fails = 0
         except Exception as e:
             fails += 1
-            if fails == 1:
-                log(f"检查失败: {type(e).__name__}: {e}")
-            if fails >= MAX_FAILS:
-                log(f"连续 {MAX_FAILS} 次失败，等待客户端以皮肤版启动…")
-                fails = 0
+            # 降频：首次 + 每 60 次（约 5 分钟）记一次
+            if fails == 1 or fails % 60 == 0:
+                log.write(f"检查失败 x{fails}: {type(e).__name__}: {e}")
         time.sleep(POLL_SECONDS)
 
 
