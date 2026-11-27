@@ -17,7 +17,7 @@ examples_en:
   - Roll back to the official theme
 summary: 把任意一张图片变成 WorkBuddy 桌面端的官方主题皮肤，借壳官方内置主题生效、跨重启存活；内置失效自检与一键修复，无需调试端口。
 category: design
-version: 1.4.1
+version: 1.4.2
 author: 周永三
 license: MIT
 tags: [WorkBuddy, 换肤, 主题, 皮肤]
@@ -53,7 +53,6 @@ mtime → 必须主动 `os.utime()` 保活（`overwrite_css` 已内建）；
 | `rebuild --name <名> [--from-official] [--apply]` | 用已有 hero 与配色重建 CSS。**`--from-official` = 以官方底稿做整体色相偏移**（5.11.3 底稿含 810 选择器 / 813 变量；hero 以 `local-file` 写入目标目录，CSS 不再随图膨胀） |
 | `apply --name <名> --all-carriers` | **默认**：写入全部可见主题（重启后切任意其他主题即可恢复） |
 | `apply --name <名> --theme-key <key> --single` | 单主题模式（仅写指定主题，高级用户/多皮肤分配） |
-| `guard install` / `uninstall` | **已弃用（5.11.3 起）**。新版磁盘皮肤优先，无需调试端口注入；代码保留仅供旧版回退，**不要再向用户推荐** |
 | `repair --name <名> [--dry-run]` | **一键修复（面板刷新后首选）**：把 manifest 同步到最新主题目录 → 用 5.11.3 官方底稿重建 → 覆盖。解决「底稿过期 / hero 路径失效」两类隐性故障 |
 | `patch_zip_cache.py` | **修「重启后皮肤回落」**：把 CacheStorage 里该主题的 zip 换成我方 CSS 包。会关闭并带调试端口重启客户端，完成后需再正常重开一次。官方重发主题包后重跑即可 |
 | `status` | 查看已安装壳状态（按该主题**最新目录**判定，非 manifest 记录目录） |

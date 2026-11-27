@@ -8,7 +8,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.10%2B-blue.svg" alt="Python 3.10+"></a>
   <a href="#适用环境重要"><img src="https://img.shields.io/badge/Platform-Windows-lightgrey.svg" alt="Platform: Windows"></a>
-  <a href="#版本"><img src="https://img.shields.io/badge/Version-1.4.1-informational.svg" alt="Version 1.4.1"></a>
+  <a href="#版本"><img src="https://img.shields.io/badge/Version-1.4.2-informational.svg" alt="Version 1.4.1"></a>
 </p>
 
 把任意一张图片变成 WorkBuddy 桌面端的主题皮肤——背景图与整套配色一起换，
@@ -135,13 +135,14 @@ python scripts/patch_zip_cache.py                       # 写入冷启动缓存�
 4. **限时活动主题**（如联名款）过期后目录会残留但不再显示；写入无副作用，`doctor` 会标注。
 5. **CSS 体积受限**：主进程上限 1 MB、首帧快照 512 KB，实用红线 500 KB，本工具会自动压缩达标。
 6. 企业版 / 小程序端无外观功能，不支持。
-7. v1.3.0 的「全自动守护」方案已弃用（`guard.py` 保留但不再推荐）：5.11.3 下无需常驻进程。
+7. v1.3.0 的「全自动守护」方案**已移除**（v1.4.2）：5.11.3 下磁盘皮肤优先，无需常驻进程或调试端口。
 
 ## 版本
 
 | 版本 | 主要变化 |
 | --- | --- |
-| **1.4.1** | 解决「重启后回落」：定位 5.11.3 双路径（运行期读磁盘、冷启动读包缓存），新增 `patch_zip_cache.py` 写入缓存；新增 `repair` 一键修复（同步最新目录 + 官方底稿重建）；壁纸改为固定路径防失效；打包前校验图片引用；补录 13 款主题 key；文档新增 `mechanism-5.11.md` |
+| **1.4.2** | 移除弃用的守护组件（`guard.py` / `_launch_guard.vbs` / `install_guard.bat` / `uninstall_guard.bat`）与运行残留；清理文档中的对应表述 |
+| 1.4.1 | 解决「重启后回落」：定位 5.11.3 双路径（运行期读磁盘、冷启动读包缓存），新增 `patch_zip_cache.py` 写入缓存；新增 `repair` 一键修复（同步最新目录 + 官方底稿重建）；壁纸改为固定路径防失效；打包前校验图片引用；补录 13 款主题 key；文档新增 `mechanism-5.11.md` |
 | 1.4.0 | 适配 5.11.3：主样式改读 `skin.v2.css`；官方底稿升级至 810 选择器；覆盖后主动保活目录 mtime；主题映射校正（洄游 / 奇思妙想等） |
 | 1.3.0 | 新增「省心版 / 全自动版」双方案；配色改用官方底稿整体色相偏移；`apply` 支持写入全部可用主题 |
 | 1.2.0 | 适配 5.6.2 皮肤机制 v2；新增 `rebuild` 重建命令 |
