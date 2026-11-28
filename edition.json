@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "_comment": "换肤技能的运行时数据声明。skins/ 与 backups/ 是脚本运行时读写的目录（SKINS_DIR / BACKUPS_DIR），不是技能本体，任何渠道包与 GitHub 版都不应包含。",
+  "runtime": [
+    "backups",
+    "skins",
+    "*.orig*",
+    "guard.log*",
+    "*.log",
+    "*.old_*"
+  ],
+  "editions": {
+    "wbstore": {},
+    "skillhub": {}
+  }
+}

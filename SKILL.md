@@ -17,7 +17,7 @@ examples_en:
   - Roll back to the official theme
 summary: 把任意一张图片变成 WorkBuddy 桌面端的官方主题皮肤，借壳官方内置主题生效、选中即生效（进阶可开机自动）；内置失效自检与一键修复。
 category: design
-version: 1.4.4
+version: 1.5.0
 author: 周永三
 license: MIT
 tags: [WorkBuddy, 换肤, 主题, 皮肤]
@@ -389,3 +389,15 @@ python <skill目录>/scripts/reskin.py doctor --fix
     **某页面无图 = 该页主容器不在列表中** → 按「从 app.asar 反查类名 → 补入选择器 → `rebuild --apply`」处理。
     **体积红线**：背景图以 `--zys-skin-hero` 变量只存一份 base64，新增规则块必须用 `var()` 引用；
     若多处内联 base64（约 350KB/份）会突破官方 512KB 上限，导致整个皮肤静默失效。
+
+## 版本与更新（v1.5.0 起）
+
+本技能随包携带 `scripts/check_update.py`：被调用时可发现新版本并提示，**只读、不改任何文件**。
+
+- 触发：技能被调用时；同一技能 24 小时内最多查一次（缓存 `~/.workbuddy/.update-cache/`）。
+- 失败静默：超时 5 秒、断网或接口异常一律不提示，不打断换肤流程。
+- 提示话术按安装来源区分：
+  - GitHub 直装（存在 `.skill-origin.json`）→ 「说『更新这个技能』即可」；
+  - 平台安装（存在 `_skillhub_meta.json` / `_knot_meta.json`）→ 「请在技能市场更新」；
+  - 本机自建（本机开发副本）→ **不提示**。
+- 手动检查：`python scripts/check_update.py --force`；机器可读：加 `--json`。
