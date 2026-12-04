@@ -22,6 +22,7 @@ author: 周永三
 author_email: izhouyongsan@agent.qq.com
 author_url: https://zhouyongsan.cn
 license: MIT
+visibility: open            # 开源许可：公开仓库，MIT 分发
 tags: [WorkBuddy, 换肤, 主题, 皮肤]
 agent_created: true
 ---

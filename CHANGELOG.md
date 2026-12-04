@@ -79,6 +79,7 @@
 
 - **2026-11-25**：README 顶部增「开源版」声明，划清开源版与付费版边界（`205f0d7`）。
 - **2026-12-04**：README 补作者信息段（`author` / `author_email` / `author_url`，`e8db46d`）；同步 1.5.x 渠道配置与自检脚本、移除旧日志（`b290f5b`）。
+- **2026-12-04**：frontmatter 增 `visibility: open`（`license: MIT` 不变）——开源许可 + 公开仓库，改为**显式声明**（此前依赖 `build_versions.py` 的「无字段→按 open」隐式推断）。不升版本号。
 - **2026-12-04**：补建本 CHANGELOG。
 
 ---
