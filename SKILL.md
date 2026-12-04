@@ -404,3 +404,18 @@ python <skill目录>/scripts/reskin.py doctor --fix
   - 平台安装（存在 `_skillhub_meta.json` / `_knot_meta.json`）→ 「请在技能市场更新」；
   - 本机自建（本机开发副本）→ **不提示**。
 - 手动检查：`python scripts/check_update.py --force`；机器可读：加 `--json`。
+
+---
+
+## 变更记录
+
+> 每次改版本在此**新增一条**（新的在上）；与根目录 `CHANGELOG.md` 顶版保持同步。
+
+- **1.5.0**（2026-11-28）：新增 `edition.json`：声明运行时数据（`.env`、日志、备份、皮肤运行产物）不进渠道包与 GitHub 工作副本。
+- **1.4.4**（2026-11-27）：待补条目
+- **1.4.3**（2026-11-27）：待补条目
+- **1.4.2**（2026-11-27）：`scripts/reskin.py` 子命令收敛为 9 个：`check/detect/make/rebuild/apply/status/doctor/redo/rollback`（无 `repair`）。
+- **1.4.1**（2026-11-27）：引入方案 C（zip 缓存写入），新增 `cmd_repair` / `_fixed_hero` / `validate_assets` / `patch_zip_cache`。
+- **1.4.0**（2026-11-27）：保留当晚补录的 5 款主题 key（`touwn6` 你好Ada / `touwoa` 达特茅斯之夏 / `touwaq` 小雪·钟鼓楼 / `touwht` 同心圆 / `touwj6` 折枝）。
+
+> 完整迭代说明见 `CHANGELOG.md`。
