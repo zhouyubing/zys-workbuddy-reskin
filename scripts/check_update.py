@@ -8,8 +8,8 @@
   1. 只发起一次 GET，超时 5 秒（可用 SKILL_UPDATE_TIMEOUT 覆盖）；任何失败都静默退出 0，不打断任务；
   2. 结果缓存 24 小时（`~/.workbuddy/.update-cache/<id>.json`），缓存命中不发请求；
   3. 只读：除缓存外不写任何文件，**绝不修改技能目录**；
-  4. 按安装来源推断档位：平台安装（`_skillhub_meta.json` 等）只提示「去市场更新」，
-     GitHub 安装（`.skill-origin.json` 带 repo）才提示可直接更新，本机自建不提示；
+  4. 渠道判定优先级：**包内 `channel` 字段（渠道版自声明）** → 平台标记文件（`_skillhub_meta.json` 等）
+     → `.skill-origin.json` 的 repo → 都没有则视为本机自建，不提示；
   5. 端点可被环境变量覆盖（`SKILL_UPDATE_ENDPOINT`），便于付费版/私有部署换源。
 
 用法：
@@ -48,12 +48,12 @@ except Exception:
 
 
 def read_local():
-    """读技能自身 SKILL.md 的 id 与 version"""
+    """读技能自身 SKILL.md 的 id / version / 渠道声明；返回 (id, version, 目录, frontmatter)"""
     here = Path(__file__).resolve().parent.parent
     fm = {}
     p = here / "SKILL.md"
     if not p.is_file():
-        return None, None, here
+        return None, None, here, {}
     text = p.read_text(encoding="utf-8", errors="replace")
     m = re.match(r"^---\r?\n(.*?)\r?\n---", text, re.S)
     if m:
@@ -66,11 +66,21 @@ def read_local():
                 v = re.sub(r"\s+#.*$", "", v)
             fm[k.strip()] = v.strip().strip("'\"")
     sid = fm.get("slug") or fm.get("name") or here.name
-    return sid, fm.get("version"), here
+    return sid, fm.get("version"), here, fm
 
 
-def detect_edition(skill_dir: Path):
-    """推断安装来源；返回 channels 键（github / skillhub / wbstore）或 None（本机自建）"""
+# 合法渠道标识（与 manifest 的 channels 键一致）
+VALID_CHANNELS = {"github", "wbstore", "skillhub", "imastore", "doubaostore", "qwenstore"}
+
+
+def detect_edition(skill_dir: Path, fm: dict):
+    """推断渠道：① 包内自声明（channel 字段）→ ② 平台标记文件 → ③ 安装来源 → None（本机自建）
+
+    自声明优先，因为它随包走、不被平台改写；标记文件依赖平台私有实现，仅作回落。
+    """
+    ch = (fm.get("channel") or "").strip().lower()
+    if ch in VALID_CHANNELS:
+        return ch
     for marker, key in PLATFORM_MARKERS.items():
         if (skill_dir / marker).is_file():
             return key
@@ -147,13 +157,13 @@ def main():
     as_json = "--json" in sys.argv
     quiet = "--quiet" in sys.argv
 
-    sid, local_ver, skill_dir = read_local()
+    sid, local_ver, skill_dir, fm = read_local()
     if not sid or not local_ver:
         if as_json:
             print(json.dumps({"ok": False, "reason": "no-local-version"}, ensure_ascii=False))
         return 0
 
-    edition_key = detect_edition(skill_dir)
+    edition_key = detect_edition(skill_dir, fm)
     if edition_key is None:
         if as_json:
             print(json.dumps({"ok": True, "edition": "local", "update": False,

@@ -11,3 +11,6 @@ __pycache__/
 # 系统杂项
 Thumbs.db
 .DS_Store
+
+# 渠道版构建素材（由 edition.json 声明，本地生成，不入库）
+editions/

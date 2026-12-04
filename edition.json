@@ -1,16 +1,33 @@
 {
   "schema": 1,
-  "_comment": "换肤技能的运行时数据声明。skins/ 与 backups/ 是脚本运行时读写的目录（SKINS_DIR / BACKUPS_DIR），不是技能本体，任何渠道包与 GitHub 版都不应包含。",
+  "_comment": "渠道档位与运行时数据声明。wbstore=WorkBuddy 开放平台，skillhub=腾讯 SkillHub。两档位均剔除需与客户端调试接口交互的组件，并替换为渠道版文档。",
   "runtime": [
     "backups",
     "skins",
     "*.orig*",
     "guard.log*",
     "*.log",
-    "*.old_*"
+    "*.old_*",
+    "_zys_skin_cache.zip"
   ],
   "editions": {
-    "wbstore": {},
-    "skillhub": {}
+    "wbstore": {
+      "exclude": [
+        "scripts/patch_zip_cache.py"
+      ],
+      "override": [
+        "SKILL.md",
+        "references/mechanism-5.11.md"
+      ]
+    },
+    "skillhub": {
+      "exclude": [
+        "scripts/patch_zip_cache.py"
+      ],
+      "override": [
+        "SKILL.md",
+        "references/mechanism-5.11.md"
+      ]
+    }
   }
 }
