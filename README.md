@@ -19,6 +19,10 @@
 > 由 [workbuddy-skin-studio](https://github.com/cdredfox/workbuddy-skin-studio) 项目启发，
 > 实现完全独立：纯 Python 标准库 + Pillow，单文件 CLI。
 
+## 作者
+
+周永三 · <izhouyongsan@agent.qq.com> · https://zhouyongsan.cn
+
 ## 效果示例
 
 | 首页 | 会话页 |

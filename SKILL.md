@@ -19,6 +19,8 @@ summary: 把任意一张图片变成 WorkBuddy 桌面端的官方主题皮肤，
 category: design
 version: 1.5.0
 author: 周永三
+author_email: izhouyongsan@agent.qq.com
+author_url: https://zhouyongsan.cn
 license: MIT
 tags: [WorkBuddy, 换肤, 主题, 皮肤]
 agent_created: true
