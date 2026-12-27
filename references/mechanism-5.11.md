@@ -1,8 +1,28 @@
-# WorkBuddy 5.11.x 皮肤机制（源码级结论）
+# WorkBuddy 5.11.x / 5.13.2 皮肤机制（源码级结论）
 
-> 依据：2026-11-27 对 **5.11.3** 的 app.asar 只读逆向 + 两轮实机验证。
-> **核心事实：5.11.3 是双路径——运行期走磁盘、冷启动走包缓存。**
-> 只覆盖磁盘 → 切主题即时生效，但重启会「先皮肤、十几秒后回落」；两处都处理才能开机即皮肤。
+> 依据：2026-11-27 对 **5.11.3** 的 app.asar 只读逆向 + 两轮实机验证；
+> 2026-12-23 对 **5.13.2** 的实机复验（安装目录版本化、底稿重构、配色重映射）。
+> **现行口径（5.13.2）：单路径——只走磁盘，冷启动不再回落。**
+> 下文 5.11.3 的双路径结论保留作旧版兼容依据。
+
+---
+
+## ★ 5.13.2 机制变化（2026-12-23，最新口径）
+
+- **安装布局**：`<root>/versions/<ver>/resources/app.asar`，
+  主程序 `WorkBuddy-app.exe`；旧版平铺目录 `<root>/resources/app.asar` + `WorkBuddy.exe` 不再存在。
+- **`DesktopAppearanceRepo` 未变部分**：`computeDirName = resourceKey-updatedAt`；
+  `doGetLocalResource` 仍只读 `<dir>/skin.v2.css`、命中即返回、不联网比对；
+  `enforceLru` 上限仍为 8、按目录 mtime 淘汰（`os.utime` 保活仍必需）。
+- **已移除部分**：app.asar 中不再含 `workbuddy-appearance-zips-v1`，
+  CacheStorage 亦无 appearance-cache 条目 → **冷启动 zip 回落消失**，
+  `patch_zip_cache.py` 对本版本自动优雅退出，磁盘覆盖即持久化。
+- **底稿规模**：官方 `skin.v2.css` 由约 480KB（818 选择器 / 7118 变量）增至
+  **2.6–2.9MB**（同心圆 4401 选择器 / 29697 变量），日志 `cssLen≈2.68MB` 正常 apply；
+  旧 500KB 上限与 backups 旧底稿均会导致覆盖不全，须按当前版本底稿与动态上限重建。
+- **配色算法**：底稿大量使用 `hsl(36.5 60% 92%)` 类高饱和浅色，且官方主色 `#766538`
+  与目标 `#A08A52` 同相（44° vs 43°）；`hue_shift_css` 已扩展 `hsl()/hsla()/小数 rgb()`
+  与「浅色去饱和 + 同相提亮」，避免「背景对了、配色没修」。
 
 ---
 

@@ -58,19 +58,47 @@ CACHE_ORIGIN = "https://appearance-cache.workbuddy.invalid"
 
 
 def resolve_exe():
-    """按通用候选位置定位 WorkBuddy.exe；可用环境变量 WORKBUDDY_EXE 覆盖。"""
+    """按通用候选位置定位客户端主程序；可用环境变量 WORKBUDDY_EXE 覆盖。
+
+    兼容 ≤5.12 平铺目录（WorkBuddy.exe）与 ≥5.13 版本化目录（WorkBuddy-app.exe）。
+    """
     env = os.environ.get("WORKBUDDY_EXE")
     if env and os.path.isfile(env):
         return env
-    cands = [str(c) for c in getattr(reskin, "INSTALL_CANDIDATES", [])]
+    cands = []
+    # 优先版本化安装目录（≥5.13），再回退平铺旧目录（≤5.12）
+    for c in getattr(reskin, "INSTALL_CANDIDATES", []):
+        vroot = c / "versions"
+        if vroot.is_dir():
+            vers = sorted((d for d in vroot.iterdir() if d.is_dir()),
+                          key=lambda d: reskin.version_tuple(d.name), reverse=True)
+            for d in vers:
+                for name in getattr(reskin, "EXE_NAMES", ("WorkBuddy.exe",)):
+                    cands.append(str(d / name))
+        for name in getattr(reskin, "EXE_NAMES", ("WorkBuddy.exe",)):
+            cands.append(str(c / name))
     la = os.environ.get("LOCALAPPDATA", "")
     if la:
-        cands.append(os.path.join(la, "Programs", "WorkBuddy"))
-    for c in cands:
-        p = os.path.join(c, "WorkBuddy.exe")
+        cands.append(os.path.join(la, "Programs", "WorkBuddy", "WorkBuddy.exe"))
+    for p in cands:
         if os.path.isfile(p):
             return p
-    raise SystemExit("未找到 WorkBuddy.exe。请确认已安装桌面端，或用环境变量 WORKBUDDY_EXE 指定路径。")
+    raise SystemExit("未找到 WorkBuddy 主程序。请确认已安装桌面端，或用环境变量 WORKBUDDY_EXE 指定路径。")
+
+
+def client_has_zip_cache(exe):
+    """检测客户端是否仍存在冷启动 zip 回落机制（5.13.2 起已移除）。
+
+    找不到 app.asar（如旧版平铺启动器残留）时返回 False：宁可跳过，也绝不
+    对未知版本执行「关闭客户端」这一高风险动作。
+    """
+    if not exe:
+        return False
+    asar = os.path.join(os.path.dirname(exe), "resources", "app.asar")
+    if not os.path.isfile(asar):
+        return False
+    with open(asar, "rb") as f:
+        return b"workbuddy-appearance-zips-v1" in f.read()
 
 
 def log(msg):
@@ -229,16 +257,17 @@ def build_zip(css_path):
 
 
 def stop_client():
-    log("结束 WorkBuddy 进程…")
-    subprocess.run(["taskkill", "/IM", "WorkBuddy.exe"], capture_output=True)
+    proc = os.path.basename(EXE)
+    log(f"结束 {proc} 进程…")
+    subprocess.run(["taskkill", "/IM", proc], capture_output=True)
     for _ in range(20):
         time.sleep(0.5)
-        out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq WorkBuddy.exe"],
-                             capture_output=True, text=True).stdout
-        if "WorkBuddy.exe" not in out:
+        out = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {proc}"],
+                             capture_output=True).stdout.decode("utf-8", "ignore")
+        if proc.lower() not in out.lower():
             log("进程已退出")
             return
-    subprocess.run(["taskkill", "/IM", "WorkBuddy.exe", "/F"], capture_output=True)
+    subprocess.run(["taskkill", "/IM", proc, "/F"], capture_output=True)
     time.sleep(2)
     log("已强制结束")
 
@@ -314,14 +343,19 @@ LAUNCHER_NAME = "WorkBuddy皮肤修复.bat"
 
 def create_launcher():
     """在桌面生成一键修复批处理（v1.4.3：此前该文件需手工创建，新用户找不到）。"""
+    if not client_has_zip_cache(resolve_exe()):
+        print("当前客户端（5.13.2+）已无冷启动回落，无需桌面修复图标；直接覆盖皮肤即可。")
+        return 0
     if os.name != "nt":
         print("✗ 生成桌面批处理仅支持 Windows。")
         print("  非 Windows 请直接运行：python scripts/patch_zip_cache.py")
         return 2
     desktop = None
+    public = os.environ.get("PUBLIC") or os.path.join(
+        os.environ.get("SystemDrive", "C:") + os.sep, "Users", "Public")
     for cand in (os.path.join(os.path.expanduser("~"), "Desktop"),
                  os.path.join(os.path.expanduser("~"), "OneDrive", "Desktop"),
-                 os.path.join(os.environ.get("PUBLIC", r"C:\Users\Public"), "Desktop")):
+                 os.path.join(public, "Desktop")):
         if os.path.isdir(cand):
             desktop = cand
             break
@@ -368,8 +402,12 @@ def main():
         log("  macOS：换肤本身可用，但重启后需要在 设置→外观 手动切一次主题恢复。")
         return 3
     log("=" * 56)
-    log("开始：把主题包 zip 缓存替换为自定义皮肤")
     EXE = resolve_exe()
+    if not client_has_zip_cache(EXE):
+        log("当前客户端（5.13.2+）已移除冷启动 zip 回落机制，无需执行本步骤。")
+        log("磁盘覆盖皮肤后，在 设置→外观 选中对应主题即可生效；客户端不会被关闭。")
+        return 0
+    log("开始：把主题包 zip 缓存替换为自定义皮肤")
     log(f"客户端路径：{EXE}")
     log("注意：本操作会关闭并重启 WorkBuddy，当前对话将中断")
 

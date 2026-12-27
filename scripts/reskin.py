@@ -22,6 +22,7 @@
 
 import argparse
 import base64
+import collections
 import colorsys
 import json
 import os
@@ -45,8 +46,27 @@ APPEARANCE_DIR = Path.home() / ".workbuddy" / "appearance-resources"
 SKIN_MARK = "WORKBUDDY_SKIN:"
 # 官方 512KB CSS 缓存上限（app.asar 实测 APPEARANCE_CSS_MAX_LEN）
 CSS_MAX_BYTES = 512 * 1024
-# 安全余量：以 500KB 为工程上限
+# 安全余量：以 500KB 为工程上限（≤5.11.x）
 CSS_TARGET_BYTES = 500 * 1024
+
+
+def css_size_limit(base_css_len=0):
+    """按官方底稿规模动态确定 CSS 工程上限。
+
+    5.13.2 起官方主题包底稿膨胀至 2.6–2.9MB（4401 选择器），实测可正常 apply，
+    500KB 旧红线会使 make/rebuild 直接中止；故底稿超过 500KB 时按底稿 +256KB
+    放宽（封顶 4MB），旧版底稿仍守 500KB 红线。
+    """
+    if base_css_len > CSS_TARGET_BYTES:
+        return min(4 * 1024 * 1024, base_css_len + 256 * 1024)
+    return CSS_TARGET_BYTES
+
+
+def detect_base_version(base_css):
+    """根据底稿特征判定客户端机制版本，用于生成 CSS 头部溯源注释。"""
+    if "--wb-skin-ui-canvas" in base_css or len(base_css) > 1_000_000:
+        return "5.13.2"
+    return "5.11.3" if "local-file://" in base_css else "legacy"
 
 # ── 客户端兼容性预检 ────────────────────────────────────────────────────
 # 外观（主题皮肤）功能于 WorkBuddy 5.5.3 正式上线（官方更新日志与媒体实测确认，
@@ -59,12 +79,15 @@ SUPPORT_MIN_VERSION = "5.5.3"
 FEATURE_MARKERS = (b"appearance-resources", b"EnableAppearance")
 
 # 常见安装位置（Windows；macOS 见 find_install_dir）
+# 5.13.2 起改为版本化安装：<root>/versions/<ver>/resources/app.asar，故除平铺目录外
+# find_install_dir 会进一步扫描 <cand>/versions/*（按版本号倒序优先）。
 INSTALL_CANDIDATES = [
     Path("D:/Program/WorkBuddy"),
     Path("C:/Program Files/WorkBuddy"),
     Path("C:/Program Files (x86)/WorkBuddy"),
     Path.home() / "AppData/Local/Programs/WorkBuddy",
 ]
+EXE_NAMES = ("WorkBuddy.exe", "WorkBuddy-app.exe")
 MAC_INSTALL = Path("/Applications/WorkBuddy.app/Contents/Resources")
 
 # ── resourceKey → 官方主题名映射（2026-09-11 用户实测校正；五项全部 confirmed）──
@@ -145,7 +168,12 @@ def css_escape_id(name):
 # ── check（环境预检）────────────────────────────────────────────────────
 
 def find_install_dir(explicit=None):
-    """定位桌面端安装目录（含 resources/app.asar 的目录）。"""
+    """定位桌面端安装目录（含 resources/app.asar 的目录）。
+
+    兼容两种布局：
+      · ≤5.12：<root>/resources/app.asar
+      · ≥5.13：<root>/versions/<ver>/resources/app.asar（返回 <root>/versions/<ver>）
+    """
     cands = []
     if explicit:
         cands.append(Path(explicit))
@@ -154,9 +182,16 @@ def find_install_dir(explicit=None):
     elif sys.platform == "darwin":
         cands.append(MAC_INSTALL.parent.parent)
     for c in cands:
-        res = c / "resources" / "app.asar"
-        if res.is_file():
+        if (c / "resources" / "app.asar").is_file():
             return c
+        vroot = c / "versions"
+        if vroot.is_dir():
+            vers = sorted(
+                (d for d in vroot.iterdir() if d.is_dir() and (d / "resources" / "app.asar").is_file()),
+                key=lambda d: version_tuple(d.name), reverse=True,
+            )
+            if vers:
+                return vers[0]
     return None
 
 
@@ -234,8 +269,8 @@ def preflight(install_dir_arg=None):
         return v, 3
     asar = inst / "resources" / "app.asar"
     # 3) 版本号（展示用）
-    exe = inst / "WorkBuddy.exe"
-    ver = read_product_version(exe)
+    exe = next((inst / n for n in EXE_NAMES if (inst / n).is_file()), None)
+    ver = read_product_version(exe) if exe else None
     v["client_version"] = ver
     if ver:
         vt = version_tuple(ver)
@@ -685,8 +720,8 @@ def official_base_from_cache(theme_key=None):
         if SKIN_MARK in head:          # 已被我们覆盖，不是官方原版
             continue
         key = m.group(1).replace("theme-", "")
-        # 排序：同 key 优先 → 文件更大者优先（5.11.x 底稿约 488KB，旧版更小）
-        cands.append((0 if key == want else 1, -p.stat().st_size, p))
+        # 排序：同 key 优先 → updatedAt 最新者优先（官方重发会新建目录）→ 文件更大者优先
+        cands.append((0 if key == want else 1, -dir_timestamp(d.name), -p.stat().st_size, p))
     if not cands:
         return None
     # 指定了 theme_key 时**只允许同 key**：绝不能拿别的主题底稿顶替，
@@ -698,7 +733,7 @@ def official_base_from_cache(theme_key=None):
             return None
         cands = same
     cands.sort()
-    src = cands[0][2]
+    src = cands[0][3]
     # 顺手备份，后续 rebuild 可直接命中 backups/（命名含 orig5 以命中优先规则）
     try:
         dest = BACKUPS_DIR / (src.parent.name + ".orig5auto")
@@ -714,8 +749,10 @@ def official_base_from_cache(theme_key=None):
 def official_base_css(theme_key=None):
     """取官方原版底稿。
 
-    顺序：① `backups/` 里已备份的官方原版（最可靠，优先 5.11.x）；
-          ② 本机主题缓存中的官方原版（新用户首次使用走这条）；
+    顺序：① **当前客户端主题目录中的官方原版**（保证与客户端版本同步；
+             5.13.2 底稿 2.6–2.9MB，若误用 backups 里 5.11.x 的 488KB 底稿会覆盖不全）；
+          ② `backups/` 中同 key 的官方原版（离线兜底）；
+          ③ 任意备份（仅 theme_key 未指定时）。
     关键：**按主题 key 精确匹配**。若只按 mtime 取最新，会拿到别的主题的备份
     （实测曾取到「伙伴」的蓝色底稿，导致暖金被偏移成橙色）。
     """
@@ -728,17 +765,17 @@ def official_base_css(theme_key=None):
                 p = d / name
                 if p.is_file():
                     cands.append(p)
-        # 优先 5.11.x 官方底稿（含 local-file 绝对路径与 810 选择器），
-        # 缺失时才退回 ≤5.8.x 的旧底稿（其图片为相对路径，覆盖度也低一档）。
-        cands.sort(key=lambda p: ("orig5" in p.parent.name, p.stat().st_mtime), reverse=True)
+        # 优先大底稿（新版选择器更全），其次按 mtime
+        cands.sort(key=lambda p: (p.stat().st_size, p.stat().st_mtime), reverse=True)
         return cands[0] if cands else None
 
+    live = official_base_from_cache(theme_key)
+    if live:
+        return live
     if theme_key:
-        got = pick(f"theme-{theme_key}-")
-        if got:
-            return got
-    # 回退：优先有风（默认壳），再退回任意
-    return pick("theme-tkbera-") or pick(None) or official_base_from_cache(theme_key)
+        return pick(f"theme-{theme_key}-")
+    # 未指定壳：优先有风（默认壳），再退回任意
+    return pick("theme-tkbera-") or pick(None)
 
 
 def _hls(hexstr):
@@ -747,78 +784,120 @@ def _hls(hexstr):
 
 
 def hue_shift_css(base_css, from_hex, to_hex, surface_hex=None):
-    """把 base_css 中所有颜色按 from_hex → to_hex 的色相差整体偏移。
+    """把 base_css 中所有颜色从官方主色系映射到皮肤定稿色系。
 
-    三类颜色分别处理（这是"偏橙"问题的解法）：
-      1. 纯灰（s<0.08）        → 原样保留，保住文字对比度
-      2. **浅色/表面色**（s<0.22 且 l>0.72）→ **归一到目标表面色的色相/饱和度，保留原明度**
-         （若走色相偏移，微绿的 #E3ECE4 会变成偏橙的 #FFEDE1，观感不对）
-      3. 其余（强调色等）      → 整体色相偏移
+    五类颜色分别处理（5.13.2 兼容，2026-12-23 实证）：
+      1. 纯灰（s<0.08）                     → 原样保留，保住文字对比度
+      2. 目标色相附近的浅色（l>0.72）        → 色度压至 surface 的 chroma，保留明度层次
+         （5.13.2 底稿大量 hsl(36.5 60% 92%) 高饱和奶黄，旧逻辑不处理 hsl 致配色残留）
+      3. 目标色相附近的中暗色且主色同相      → 按目标/源明度差提亮，避免 delta≈0 不改色
+         （同心圆 #766538 与定稿 #A08A52 同为 44°/43°，纯色相偏移等于没做）；
+         **文字色除外**（`color:` 与 `--*-text-*`/`--*-foreground*` 变量保持原明度，
+         2026-12-24 实测：全量提亮会把深棕文字 #59452B 抬成 #89753D，致可读性下降）
+      4. 其他浅色（s<0.22 且 l>0.72）        → 归一到 surface 色相，保留明度
+      5. 其余（强调色与功能色）              → 整体色相偏移
 
-    支持 hex / 逗号 rgb / 空格 rgb（CSS Color 4）三种写法。
+    支持 hex / rgb（整数或小数、空格或逗号、含 alpha）/ hsl / hsla 写法。
     """
-    fh = _hls(from_hex)[0] * 360
-    th = _hls(to_hex)[0] * 360
-    delta = ((th - fh + 180) % 360) - 180
+    fh, f_l, f_s = _hls(from_hex)
+    th, t_l, t_s = _hls(to_hex)
+    fh_deg, th_deg = fh * 360, th * 360
+    delta = ((th_deg - fh_deg + 180) % 360) - 180
+    same_hue = abs(delta) < 8
+    lift = clamp(t_l - f_l, 0.0, 0.18) if same_hue else 0.0
+    sat_scale = clamp(t_s / max(0.05, f_s), 0.85, 1.30) if same_hue else 1.0
 
-    # 目标表面色的色相与饱和度（来自皮肤 surface）
     if surface_hex:
         sh, s_l, s_s = colorsys.rgb_to_hls(*(int(surface_hex[i:i + 2], 16) / 255 for i in (1, 3, 5)))
     else:
-        sh, s_s = th / 360.0, 0.06
+        sh, s_l, s_s = th, 0.95, 0.06
+    surf_chroma = (1 - abs(2 * s_l - 1)) * s_s
 
-    def shift_rgb(r8, g8, b8):
-        h, l, s = colorsys.rgb_to_hls(r8 / 255, g8 / 255, b8 / 255)
+    def is_text_decl(src, pos):
+        """判定颜色是否处于文字用途声明（color: / --*-text-* / --*-foreground*）。
+
+        排除 background-color / border-color / outline-color 等非文字属性，
+        避免把按钮、边框等主色块误判为文字而漏提亮。
+        """
+        left = max(src.rfind(";", 0, pos), src.rfind("{", 0, pos), src.rfind("}", 0, pos))
+        decl = src[left + 1:pos].lstrip().lower()
+        if re.match(r"^(?:[\w-]*-)?color\s*:", decl):
+            if not re.match(r"^(background|border|outline|caret|column-rule|accent|text-decoration)", decl):
+                return True
+        if re.match(r"^--[\w-]*(?:text|foreground|font)[\w-]*\s*:", decl):
+            return True
+        return False
+
+    def transform(h, l, s, allow_lift=True):
         if s < 0.08:
             return None
-        if s < 0.22 and l > 0.72:
-            # 浅色/表面色：用目标表面色的色相+饱和度，保留原明度（保住层次）
-            nr, ng, nb = colorsys.hls_to_rgb(sh, min(l, 0.985), s_s)
-            return round(nr * 255), round(ng * 255), round(nb * 255)
-        nr, ng, nb = colorsys.hls_to_rgb(((h + delta / 360.0) % 1.0), l, s)
+        hdeg = h * 360
+        near = abs(((hdeg - th_deg + 180) % 360) - 180) <= 28
+        pull = (((th_deg - hdeg + 180) % 360) - 180) / 360.0 * 0.35
+        if l > 0.72:
+            if near:
+                max_s = min(surf_chroma / max(0.02, 1 - abs(2 * l - 1)), 0.22)
+                return (h + pull) % 1.0, l, min(s, max_s)
+            if s < 0.22:
+                return sh, min(l, 0.985), s_s
+            return (h + delta / 360.0) % 1.0, l, s
+        if allow_lift and near and same_hue and 0.18 < l <= 0.65:
+            return (h + pull) % 1.0, min(0.64, l + lift), min(0.55, s * sat_scale)
+        return (h + delta / 360.0) % 1.0, l, s
+
+    def from_rgb(r, g, b, allow_lift=True):
+        return transform(*colorsys.rgb_to_hls(r / 255, g / 255, b / 255), allow_lift=allow_lift)
+
+    def to_rgb255(got):
+        nr, ng, nb = colorsys.hls_to_rgb(got[0] % 1.0, clamp(got[1], 0.0, 1.0),
+                                         clamp(got[2], 0.0, 1.0))
         return round(nr * 255), round(ng * 255), round(nb * 255)
 
-    def sub_hex(m):
+    def sub_hex(m, src):
         orig = m.group(0)
         hx = orig[:7]
         try:
             r8, g8, b8 = (int(hx[i:i + 2], 16) for i in (1, 3, 5))
         except Exception:
             return orig
-        got = shift_rgb(r8, g8, b8)
+        got = from_rgb(r8, g8, b8, allow_lift=not is_text_decl(src, m.start()))
         if got is None:
             return orig
-        out = "#%02X%02X%02X" % got
+        out = "#%02X%02X%02X" % to_rgb255(got)
         return out + orig[7:] if len(orig) > 7 else out
 
-    def sub_space(m):
-        r8, g8, b8 = int(m.group(1)), int(m.group(2)), int(m.group(3))
-        alpha = m.group(4)
-        got = shift_rgb(r8, g8, b8)
-        if got is None:
-            return m.group(0)
-        head = "rgb(%d %d %d" % got
-        return head + (" / %s)" % alpha if alpha else ")")
-
-    def sub_comma(m):
-        parts = [p.strip() for p in m.group(1).split(",")]
-        if len(parts) < 3:
-            return m.group(0)
+    def sub_rgb(m, src):
+        whole, body = m.group(0), m.group(1)
+        mm = re.match(r"^\s*([\d.]+)\s*([, ])\s*([\d.]+)\s*([, ])\s*([\d.]+)(.*)$", body)
+        if not mm:
+            return whole
         try:
-            r8, g8, b8 = (int(float(p)) for p in parts[:3])
-        except Exception:
-            return m.group(0)
-        got = shift_rgb(r8, g8, b8)
+            r, g, b = float(mm.group(1)), float(mm.group(3)), float(mm.group(5))
+        except ValueError:
+            return whole
+        got = from_rgb(r, g, b, allow_lift=not is_text_decl(src, m.start()))
+        if got is None:
+            return whole
+        rr, gg, bb = to_rgb255(got)
+        fn = "rgba" if m.group(0).lower().startswith("rgba") else "rgb"
+        return f"{fn}({rr}{mm.group(2)}{gg}{mm.group(4)}{bb}{mm.group(6)})"
+
+    def sub_hsl(m, src):
+        h = float(m.group(1)) / 360.0
+        s = float(m.group(2)) / 100.0
+        l = float(m.group(3)) / 100.0
+        got = transform(h, l, s, allow_lift=not is_text_decl(src, m.start()))
         if got is None:
             return m.group(0)
-        rest = ", " + ", ".join(parts[3:]) if len(parts) > 3 else ""
-        return "rgba(%d, %d, %d%s)" % (got[0], got[1], got[2], rest) if rest \
-            else "rgb(%d, %d, %d)" % got
+        tail = m.group(4) or ""
+        fn = "hsla" if (m.group(0).lower().startswith("hsla") or tail.strip().startswith(",")) else "hsl"
+        return fn + "(%.4f %.4f%% %.4f%%%s)" % (got[0] * 360, got[2] * 100, got[1] * 100, tail)
 
-    css = re.sub(r"#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?(?![0-9A-Fa-f])", sub_hex, base_css)
-    css = re.sub(r"rgb\(\s*(\d+)\s+(\d+)\s+(\d+)(?:\s*/\s*([\d.]+%?))?\s*\)",
-                 sub_space, css, flags=re.I)
-    css = re.sub(r"rgba?\(([^)]*)\)", sub_comma, css)
+    css = re.sub(r"#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?(?![0-9A-Fa-f])",
+                 lambda m: sub_hex(m, base_css), base_css)
+    css = re.sub(r"rgba?\(([^)]*)\)", lambda m: sub_rgb(m, css), css, flags=re.I)
+    css = re.sub(r"hsla?\(\s*([\d.]+)(?:deg)?[, ]\s*([\d.]+)%[, ]\s*([\d.]+)%([^)]*)\)",
+                 lambda m: sub_hsl(m, css), css, flags=re.I)
     return css
 
 
@@ -1001,14 +1080,13 @@ def build_css_from_official(base_css, accent_hex, hero_data_url, skin_id,
         CSS 用 local-file 引用（**CSS 体积几乎不增**，可容纳 488KB 官方底稿且不超快照上限）
       · 未传 theme_dir → 退回 base64 内联（旧行为，体积紧张）
     """
+    # 取出现频次最高的主色（避免 5.13.2 底稿中局部变量 #765a38 抢先于 :root 主色 #766538）
+    hits = []
     for pat in (r"--wb-brand-accent\s*:\s*(#[0-9A-Fa-f]{6})",
                 r"--cb-button-primary\s*:\s*(#[0-9A-Fa-f]{6})"):
-        m = re.search(pat, base_css)
-        if m:
-            official_accent = m.group(1)
-            break
-    else:
-        official_accent = "#3c8c4e"
+        hits += re.findall(pat, base_css)
+    official_accent = collections.Counter(h.upper() for h in hits).most_common(1)[0][0] \
+        if hits else "#3c8c4e"
 
     css = hue_shift_css(base_css, official_accent, accent_hex, surface_hex)
     is_5113 = "local-file://" in css
@@ -1046,7 +1124,7 @@ def build_css_from_official(base_css, accent_hex, hero_data_url, skin_id,
 
     header = (
         f"/* {SKIN_MARK}{skin_id} | base=official"
-        f"{'5.11.3' if is_5113 else 'legacy'}({official_accent}) "
+        f"{detect_base_version(base_css)}({official_accent}) "
         f"-> accent({accent_hex}) | generated by zys-workbuddy-reskin */\n"
         f":root, body {{ --zys-skin-hero: {hero_ref}; }}\n"
     )
@@ -1133,9 +1211,10 @@ def cmd_make(args):
     _base = official_base_css(getattr(args, "theme_key", None))
     base_css = _base.read_text(encoding="utf-8", errors="ignore") if _base else None
     if base_css:
-        print(f"[reskin] 底稿：{_base.parent.name}（官方底稿 + 色相偏移）")
+        print(f"[reskin] 底稿：{_base.parent.name}（官方底稿 + 色相偏移，{detect_base_version(base_css)}）")
     else:
         print("[reskin] 警告：未找到官方底稿，退回自研模板（5.8.x 下可能缺配色）")
+    limit = css_size_limit(len(base_css.encode("utf-8")) if base_css else 0)
     for attempt in range(6):
         w, h = im.size
         if w > target_w:
@@ -1154,14 +1233,14 @@ def cmd_make(args):
                                           name, colors.get("surface"))
         else:
             css = build_css(name, colors, data_url, args.brand, args.headline)
-        if len(css.encode("utf-8")) <= CSS_TARGET_BYTES:
+        if len(css.encode("utf-8")) <= limit:
             break
         if q > 50:
             q = max(50, q - 10)
         else:
             target_w = int(target_w * 0.85)
     else:
-        die("无法压缩到 500KB 以内，请提供更简洁的图片。")
+        die(f"无法压缩到 {limit // 1024}KB 以内，请提供更简洁的图片。")
 
     final_css = out_dir / "skin.css"
     final_css.write_text(css, encoding="utf-8")
@@ -1182,7 +1261,7 @@ def cmd_make(args):
     print(f"  配色：{json.dumps(colors, ensure_ascii=False)}")
     for n in notes:
         print(f"  · {n}")
-    print(f"  hero：宽{target_w}px / q{q} / {len(hero_bytes)//1024}KB；CSS 总计 {manifest['css_bytes']//1024}KB（上限 500KB）")
+    print(f"  hero：宽{target_w}px / q{q} / {len(hero_bytes)//1024}KB；CSS 总计 {manifest['css_bytes']//1024}KB（上限 {limit//1024}KB）")
     _tk = getattr(args, "theme_key", None) or "<壳key>"
     print(f"  下一步：python scripts/reskin.py rebuild --name {name} "
           f"--from-official --theme-key {_tk} --apply")
@@ -1219,19 +1298,22 @@ def cmd_rebuild(args):
                 "        python scripts/reskin.py rebuild --name <名> --from-official --theme-key <key> --apply\n"
                 "        或在 设置→外观 启用一次该主题后重试。")
         base_css = base.read_text(encoding="utf-8", errors="ignore")
-        print(f"[reskin] 底稿：{base.parent.name}（{len(base_css) // 1024} KB，主题 {theme_key or '自动'}）")
-        # 5.11.3：hero 以 local-file 写入目标主题目录，CSS 体积几乎不随底稿增长
+        limit = css_size_limit(len(base_css.encode("utf-8")))
+        print(f"[reskin] 底稿：{base.parent.name}（{len(base_css) // 1024} KB，"
+              f"{detect_base_version(base_css)}，主题 {theme_key or '自动'}，上限 {limit // 1024} KB）")
+        # 5.11.3+：hero 以固定路径 local-file 引用，CSS 体积几乎不随底稿增长
         tdir = find_theme_dir(theme_key) if theme_key else None
         css = build_css_from_official(base_css, colors["accent"], data_url,
                                       manifest.get("name", args.name),
                                       colors.get("surface"), theme_dir=tdir)
         hero_is_local = "--zys-skin-hero: url(\"local-file:" in css
     else:
+        limit = CSS_TARGET_BYTES
         hero_is_local = False
         css = build_css(manifest.get("name", args.name), colors, data_url,
                         manifest.get("brand", ""), manifest.get("headline", ""))
     size = len(css.encode("utf-8"))
-    if size > CSS_TARGET_BYTES and getattr(args, "from_official", False) and not hero_is_local:
+    if size > limit and getattr(args, "from_official", False) and not hero_is_local:
         # 官方底稿本身占 ~54KB，壁纸需要更小 → 自动递进压缩重试
         require_pillow()
         import io as _io
@@ -1250,10 +1332,10 @@ def cmd_rebuild(args):
                                           colors.get("surface"))
             size = len(css.encode("utf-8"))
             print(f"[reskin] 超限，压缩壁纸重试 q={q} w={w or 'orig'} → {size // 1024}KB")
-            if size <= CSS_TARGET_BYTES:
+            if size <= limit:
                 break
-    if size > CSS_TARGET_BYTES:
-        die(f"重建后 CSS 超限（{size // 1024}KB > 500KB），请重新 make 压缩 hero。")
+    if size > limit:
+        die(f"重建后 CSS 超限（{size // 1024}KB > {limit // 1024}KB），请重新 make 压缩 hero。")
     css_path = skin_dir / "skin.css"
     if args.dry_run:
         print(f"[reskin] DRY-RUN：将重建 {css_path}（{size // 1024}KB，配色 {colors.get('accent')}）")
@@ -1581,8 +1663,8 @@ def cmd_repair(args):
     cmd_rebuild(ns)
 
     if not ns.dry_run:
-        print("\n[reskin] 若还需「重启后也保持」，请再执行：")
-        print("        桌面「WorkBuddy皮肤修复.bat」或 python scripts/patch_zip_cache.py")
+        print("\n[reskin] 生效方式：在 设置→外观 先选其他主题、再点回目标主题即可刷新。")
+        print("        5.13.2+ 已无冷启动回落，无需额外处理。")
 
 
 def cmd_status(_args):
@@ -1628,22 +1710,24 @@ def cmd_status(_args):
 
 
 def resolve_carrier_dirs(manifest):
-    """解析皮肤应覆盖的全部主题目录（兼容 v1.2 的单 target 与 v1.3 的 carriers）。"""
+    """解析皮肤应覆盖的全部主题目录（兼容 v1.2 的单 target 与 v1.3 的 carriers）。
+
+    按 resourceKey 取**当前最新目录**——官方更新主题时会新建 updatedAt 更大的目录，
+    旧目录仍存在但也已被旁路；若优先沿用记录目录，doctor --fix 会「假修复」。
+    """
     out = []
+    seen = set()
     names = list(manifest.get("carriers") or [])
     t = manifest.get("target") or {}
     if not names and t.get("dir_name"):
         names = [t["dir_name"]]
     for dn in names:
-        p = APPEARANCE_DIR / dn
-        if p.is_dir():
-            out.append(p)
-            continue
         m = re.match(r"theme-([a-z0-9]+)-", dn)
-        if m:
-            latest = find_theme_dir(m.group(1))
-            if latest is not None:
-                out.append(latest)
+        latest = find_theme_dir(m.group(1)) if m else None
+        chosen = latest or (APPEARANCE_DIR / dn)
+        if chosen.is_dir() and chosen not in seen:
+            seen.add(chosen)
+            out.append(chosen)
     return out
 
 

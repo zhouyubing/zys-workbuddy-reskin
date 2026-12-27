@@ -8,13 +8,13 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.10%2B-blue.svg" alt="Python 3.10+"></a>
   <a href="#适用环境重要"><img src="https://img.shields.io/badge/Platform-Windows-lightgrey.svg" alt="Platform: Windows"></a>
-  <a href="#版本"><img src="https://img.shields.io/badge/Version-1.4.4-informational.svg" alt="Version 1.4.1"></a>
+  <a href="#版本"><img src="https://img.shields.io/badge/Version-1.6.0-informational.svg" alt="Version 1.6.0"></a>
 </p>
 
 把任意一张图片变成 WorkBuddy 桌面端的主题皮肤——背景图与整套配色一起换。
 
-- **默认**：在「设置 → 外观」点一下主题即生效；每次重开客户端后**再点一次**即可恢复，无需任何后台程序。
-- **进阶（可选，仅 Windows）**：部署一个桌面入口，做到开机自动生效，代价是配置时需重启一次客户端。
+- **5.13.2 及以上**：在「设置 → 外观」点一下主题即生效，且**重新启动后不会回落**，无需任何后台程序或额外入口。
+- **5.11.x**：在「设置 → 外观」点一下主题即生效；每次重开客户端后再点一次即可恢复，进阶可选部署桌面入口。
 
 > 由 [workbuddy-skin-studio](https://github.com/cdredfox/workbuddy-skin-studio) 项目启发，
 > 实现完全独立：纯 Python 标准库 + Pillow，单文件 CLI。
@@ -166,7 +166,9 @@ python scripts/patch_zip_cache.py                       # 【进阶】写入冷�
 
 | 版本 | 主要变化 |
 | --- | --- |
-| **1.4.4** | 产品定位调整：默认「切一次主题即生效」，冷启动缓存写入降为进阶可选；技能面向用户的引导文案、README 与清理说明同步改写 |
+| **1.6.0** | 适配 WorkBuddy 5.13.2：版本化安装目录探测、动态 CSS 体积上限、官方底稿优先当前客户端目录、`hue_shift_css` 支持 `hsl()` 与同相提亮/浅色去饱和；冷启动 zip 回落已移除，相关脚本自动跳过；同步校准文档与版本徽章 |
+| 1.5.0 | 新增 `edition.json` 运行时数据声明与 `check_update.py` 只读版本自检 |
+| 1.4.4 | 产品定位调整：默认「切一次主题即生效」，冷启动缓存写入降为进阶可选；技能面向用户的引导文案、README 与清理说明同步改写 |
 | 1.4.3 | 修复新用户首次使用阻断：底稿新增「从本机主题缓存取官方原版」来源（`backups/` 为空也能用底稿模式）；`make` 改走固定路径，避免壁纸 base64 内联突破 500KB；`rebuild` 新增 `--theme-key`；新增 `--create-launcher` 自动生成桌面批处理；明确 macOS 仅支持换肤 |
 | 1.4.2 | 移除弃用的守护组件（`guard.py` / `_launch_guard.vbs` / `install_guard.bat` / `uninstall_guard.bat`）与运行残留；清理文档中的对应表述 |
 | 1.4.1 | 解决「重启后回落」：定位 5.11.3 双路径（运行期读磁盘、冷启动读包缓存），新增 `patch_zip_cache.py` 写入缓存；新增 `repair` 一键修复（同步最新目录 + 官方底稿重建）；壁纸改为固定路径防失效；打包前校验图片引用；补录 13 款主题 key；文档新增 `mechanism-5.11.md` |
